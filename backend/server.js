@@ -1,20 +1,19 @@
 const express = require('express');
 const cors    = require('cors');
+const swaggerUi = require('swagger-ui-express');
 require('dotenv').config();
 
 const connectDB = require('./config/db');
+const openApiSpec = require('./openapi');
 
 const app = express();
 
-/** Netlify + local dev; add CORS_ORIGINS=https://other.com,https://x.com for more */
+/** Allow local browser clients and devices on the development LAN. */
 function corsOrigin(origin, callback) {
   if (!origin) return callback(null, true);
   try {
     const { hostname } = new URL(origin);
     if (hostname === 'localhost' || hostname === '127.0.0.1') {
-      return callback(null, true);
-    }
-    if (hostname.endsWith('.netlify.app')) {
       return callback(null, true);
     }
     // Expo / LAN (device on same network)
@@ -41,6 +40,16 @@ app.use(
   })
 );
 app.use(express.json());
+
+app.get('/api-docs.json', (req, res) => res.json(openApiSpec));
+app.use(
+  '/api-docs',
+  swaggerUi.serve,
+  swaggerUi.setup(openApiSpec, {
+    customSiteTitle: 'Intermission Cinema API',
+    swaggerOptions: { persistAuthorization: false },
+  })
+);
 
 // Routes
 app.use('/api/auth',        require('./routes/auth'));

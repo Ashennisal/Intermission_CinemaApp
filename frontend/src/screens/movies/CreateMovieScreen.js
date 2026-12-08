@@ -5,7 +5,6 @@ import {
   TextInput,
   TouchableOpacity,
   StyleSheet,
-  Alert,
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
@@ -15,6 +14,10 @@ import { Ionicons } from '@expo/vector-icons';
 import api from '../../api/axios';
 
 const STATUS_OPTIONS = ['Now Showing', 'Coming Soon'];
+const MEDIA_TYPE_OPTIONS = [
+  { value: 'movie', label: 'Movie' },
+  { value: 'series', label: 'TV Series' },
+];
 
 export default function CreateMovieScreen({ navigation, route }) {
   const movieToEdit = route?.params?.movie;
@@ -23,11 +26,25 @@ export default function CreateMovieScreen({ navigation, route }) {
   const [title, setTitle] = useState('');
   const [genre, setGenre] = useState('');
   const [duration, setDuration] = useState('');
+  const [mediaType, setMediaType] = useState('movie');
   const [releaseDate, setReleaseDate] = useState('');
   const [description, setDescription] = useState('');
   const [posterUrl, setPosterUrl] = useState('');
+  const [backdropUrl, setBackdropUrl] = useState('');
+  const [streamUrl, setStreamUrl] = useState('');
+  const [clearStream, setClearStream] = useState(false);
   const [status, setStatus] = useState('Coming Soon');
   const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+
+  const returnToCatalog = () => {
+    if (route?.name === 'CreateMovieTab') {
+      navigation.navigate('Movies');
+      return;
+    }
+    navigation.goBack();
+  };
 
   useEffect(() => {
     if (!movieToEdit) return;
@@ -35,6 +52,7 @@ export default function CreateMovieScreen({ navigation, route }) {
     setTitle(movieToEdit.title || '');
     setGenre(movieToEdit.genre || '');
     setDuration(movieToEdit.duration ? String(movieToEdit.duration) : '');
+    setMediaType(movieToEdit.mediaType || 'movie');
     setReleaseDate(
       movieToEdit.releaseDate
         ? new Date(movieToEdit.releaseDate).toISOString().split('T')[0]
@@ -42,42 +60,57 @@ export default function CreateMovieScreen({ navigation, route }) {
     );
     setDescription(movieToEdit.description || '');
     setPosterUrl(movieToEdit.posterUrl || '');
+    setBackdropUrl(movieToEdit.backdropUrl || '');
+    setStreamUrl('');
+    setClearStream(false);
     setStatus(movieToEdit.status || 'Coming Soon');
   }, [movieToEdit]);
 
   const validateForm = () => {
     if (!title.trim() || !genre.trim() || !duration.trim()) {
-      Alert.alert('Error', 'Title, genre, and duration are required');
-      return false;
+      return 'Title, genre, and duration are required.';
     }
 
     const numericDuration = Number(duration);
-    if (Number.isNaN(numericDuration) || numericDuration <= 0) {
-      Alert.alert('Error', 'Duration must be a valid number greater than 0');
-      return false;
+    if (!Number.isInteger(numericDuration) || numericDuration <= 0) {
+      return 'Duration must be a whole number greater than 0.';
     }
 
     if (releaseDate.trim() && Number.isNaN(Date.parse(releaseDate.trim()))) {
-      Alert.alert('Error', 'Release date must be a valid date (e.g. 2026-04-27)');
-      return false;
+      return 'Enter a valid release date (YYYY-MM-DD).';
+    }
+    if (streamUrl.trim() && !/^https:\/\//i.test(streamUrl.trim())) {
+      return 'Playback URL must start with https://.';
     }
 
-    return true;
+    return '';
   };
 
   const handleCreateMovie = async () => {
-    if (!validateForm()) return;
+    setError('');
+    setSuccess('');
+    const validationError = validateForm();
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
 
     const payload = {
       title: title.trim(),
       genre: genre.trim(),
       duration: Number(duration),
+      mediaType,
       releaseDate: releaseDate.trim() || undefined,
       description: description.trim() || undefined,
       posterUrl: posterUrl.trim() || undefined,
+      backdropUrl: backdropUrl.trim() || null,
       status,
       isTrending: isEditMode ? Boolean(movieToEdit?.isTrending) : false,
     };
+    if (mediaType === 'movie') {
+      if (streamUrl.trim()) payload.streamUrl = streamUrl.trim();
+      else if (clearStream) payload.streamUrl = null;
+    }
 
     try {
       setSubmitting(true);
@@ -87,13 +120,32 @@ export default function CreateMovieScreen({ navigation, route }) {
         await api.post('/movies', payload);
       }
 
-      Alert.alert('Success', isEditMode ? 'Movie updated successfully' : 'Movie created successfully', [
-        { text: 'OK', onPress: () => navigation.goBack() },
-      ]);
+      setSuccess(
+        isEditMode
+          ? 'Catalog entry changes saved to the database.'
+          : 'Catalog entry added to the database and catalog.'
+      );
+      if (!isEditMode) {
+        setTitle('');
+        setGenre('');
+        setDuration('');
+        setMediaType('movie');
+        setReleaseDate('');
+        setDescription('');
+        setPosterUrl('');
+        setBackdropUrl('');
+        setStreamUrl('');
+        setClearStream(false);
+        setStatus('Coming Soon');
+      }
     } catch (err) {
-      Alert.alert(
-        isEditMode ? 'Update Failed' : 'Create Failed',
-        err.response?.data?.message || (isEditMode ? 'Unable to update movie' : 'Unable to create movie')
+      setError(
+        err.response?.data?.message ||
+        (err.response?.status === 403
+          ? 'Only an administrator can add or edit movies. Sign in with an admin account.'
+          : isEditMode
+            ? 'Unable to update movie. Check that the local API and database are available.'
+            : 'Unable to add movie. Check that the local API and database are available.')
       );
     } finally {
       setSubmitting(false);
@@ -111,18 +163,27 @@ export default function CreateMovieScreen({ navigation, route }) {
             <TouchableOpacity
               style={styles.backButton}
               accessibilityLabel="Go back"
-              onPress={() => navigation.goBack()}
+              onPress={returnToCatalog}
             >
               <Ionicons name="chevron-back" size={26} color="#fff" />
             </TouchableOpacity>
             <View style={styles.bannerTextWrap}>
-              <Text style={styles.title}>{isEditMode ? 'Edit Movie' : 'Add New Movie'}</Text>
+              <Text style={styles.title}>
+                {isEditMode
+                  ? mediaType === 'series' ? 'Edit TV Series' : 'Edit Movie'
+                  : mediaType === 'series' ? 'Add TV Series' : 'Add New Movie'}
+              </Text>
               <Text style={styles.subtitle}>
-                {isEditMode ? 'Update current showing movie details' : 'Fill in all details before publishing'}
+                {isEditMode
+                  ? 'Update the details shown in your catalog'
+                  : 'Movie details are saved directly to your catalog'}
               </Text>
             </View>
           </View>
         </View>
+
+        <Text style={styles.formHeading}>Movie details</Text>
+        <Text style={styles.formHint}>Fields marked * are required.</Text>
 
         <TextInput
           style={styles.input}
@@ -144,10 +205,28 @@ export default function CreateMovieScreen({ navigation, route }) {
           style={styles.input}
           value={duration}
           onChangeText={setDuration}
-          placeholder="Duration in minutes *"
+          placeholder={mediaType === 'series' ? 'Typical episode duration in minutes *' : 'Duration in minutes *'}
           placeholderTextColor="#888"
           keyboardType="number-pad"
         />
+
+        <Text style={styles.sectionLabel}>Type</Text>
+        <View style={styles.statusRow}>
+          {MEDIA_TYPE_OPTIONS.map(option => (
+            <TouchableOpacity
+              key={option.value}
+              style={[styles.statusButton, mediaType === option.value && styles.statusButtonActive]}
+              onPress={() => setMediaType(option.value)}
+            >
+              <Text style={[styles.statusText, mediaType === option.value && styles.statusTextActive]}>
+                {option.label}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+        {mediaType === 'series' ? (
+          <Text style={styles.formHint}>TV series are catalog-only and cannot have cinema showtimes or bookings.</Text>
+        ) : null}
 
         <TextInput
           style={styles.input}
@@ -176,20 +255,58 @@ export default function CreateMovieScreen({ navigation, route }) {
           autoCapitalize="none"
         />
 
-        <Text style={styles.sectionLabel}>Status</Text>
-        <View style={styles.statusRow}>
-          {STATUS_OPTIONS.map(option => (
-            <TouchableOpacity
-              key={option}
-              style={[styles.statusButton, status === option && styles.statusButtonActive]}
-              onPress={() => setStatus(option)}
-            >
-              <Text style={[styles.statusText, status === option && styles.statusTextActive]}>
-                {option}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
+        <TextInput
+          style={styles.input}
+          value={backdropUrl}
+          onChangeText={setBackdropUrl}
+          placeholder="Wide backdrop image URL (for slideshow)"
+          placeholderTextColor="#888"
+          autoCapitalize="none"
+        />
+
+        {mediaType === 'movie' ? (
+          <>
+            <Text style={styles.sectionLabel}>Watch online</Text>
+            <Text style={styles.formHint}>Add an HTTPS MP4 or HLS URL for a movie you have permission to stream. Leave blank until your video is ready.</Text>
+            {isEditMode && movieToEdit?.hasStream && !clearStream ? <Text style={styles.formHint}>A video is already configured. Enter a new URL to replace it.</Text> : null}
+            <TextInput
+              style={styles.input}
+              value={streamUrl}
+              onChangeText={value => { setStreamUrl(value); if (value) setClearStream(false); }}
+              placeholder="HTTPS video URL (optional)"
+              placeholderTextColor="#888"
+              autoCapitalize="none"
+              keyboardType="url"
+            />
+            {isEditMode && movieToEdit?.hasStream ? (
+              <TouchableOpacity onPress={() => { setClearStream(value => !value); setStreamUrl(''); }}>
+                <Text style={styles.formHint}>{clearStream ? 'Undo video removal' : 'Remove current video'}</Text>
+              </TouchableOpacity>
+            ) : null}
+          </>
+        ) : null}
+
+        {mediaType === 'movie' ? (
+          <>
+            <Text style={styles.sectionLabel}>Status</Text>
+            <View style={styles.statusRow}>
+              {STATUS_OPTIONS.map(option => (
+                <TouchableOpacity
+                  key={option}
+                  style={[styles.statusButton, status === option && styles.statusButtonActive]}
+                  onPress={() => setStatus(option)}
+                >
+                  <Text style={[styles.statusText, status === option && styles.statusTextActive]}>
+                    {option}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </>
+        ) : null}
+
+        {error ? <Text style={styles.error} accessibilityRole="alert">{error}</Text> : null}
+        {success ? <Text style={styles.success} accessibilityRole="status">{success}</Text> : null}
 
         <TouchableOpacity
           style={[styles.submitButton, submitting && styles.submitButtonDisabled]}
@@ -199,9 +316,16 @@ export default function CreateMovieScreen({ navigation, route }) {
           {submitting ? (
             <ActivityIndicator color="#fff" />
           ) : (
-            <Text style={styles.submitButtonText}>{isEditMode ? 'Update Movie' : 'Create Movie'}</Text>
+            <Text style={styles.submitButtonText}>
+              {isEditMode ? 'Save Changes' : mediaType === 'series' ? 'Add Series to Catalog' : 'Add Movie to Catalog'}
+            </Text>
           )}
         </TouchableOpacity>
+        {success ? (
+          <TouchableOpacity style={styles.backToCatalogButton} onPress={returnToCatalog}>
+            <Text style={styles.backToCatalogText}>Back to movie catalog</Text>
+          </TouchableOpacity>
+        ) : null}
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -215,7 +339,7 @@ const styles = StyleSheet.create({
   inner: {
     paddingHorizontal: 20,
     paddingTop: 8,
-    paddingBottom: 30,
+    paddingBottom: 150,
   },
   topBanner: {
     backgroundColor: '#e50914',
@@ -256,6 +380,17 @@ const styles = StyleSheet.create({
   subtitle: {
     color: '#ffd7db',
     marginTop: 4,
+  },
+  formHeading: {
+    color: '#fff',
+    fontSize: 20,
+    fontWeight: '700',
+    marginBottom: 4,
+  },
+  formHint: {
+    color: '#999',
+    fontSize: 13,
+    marginBottom: 16,
   },
   input: {
     backgroundColor: '#1c1c1c',
@@ -300,6 +435,20 @@ const styles = StyleSheet.create({
   statusTextActive: {
     color: '#fff',
   },
+  error: {
+    color: '#ff7777',
+    fontSize: 14,
+    lineHeight: 20,
+    marginBottom: 12,
+    textAlign: 'center',
+  },
+  success: {
+    color: '#67d7a2',
+    fontSize: 14,
+    lineHeight: 20,
+    marginBottom: 12,
+    textAlign: 'center',
+  },
   submitButton: {
     backgroundColor: '#e50914',
     borderRadius: 10,
@@ -314,4 +463,13 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     fontSize: 16,
   },
+  backToCatalogButton: {
+    alignItems: 'center',
+    borderColor: '#343434',
+    borderRadius: 10,
+    borderWidth: 1,
+    marginTop: 12,
+    paddingVertical: 13,
+  },
+  backToCatalogText: { color: '#ddd', fontSize: 14, fontWeight: '600' },
 });

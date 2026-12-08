@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useContext, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useContext, useMemo, useRef, useCallback } from 'react';
 import {
   Animated,
   View,
@@ -11,13 +11,17 @@ import {
   TextInput,
   Image,
   RefreshControl,
-  Alert,
   ScrollView,
   Modal,
+  useWindowDimensions,
 } from 'react-native';
 import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
+import { useFocusEffect } from '@react-navigation/native';
+import { Ionicons } from '@expo/vector-icons';
 import api from '../../api/axios';
 import { AuthContext } from '../../context/AuthContext';
+import BrandLogo from '../../components/BrandLogo';
+import FeaturedSlideshow from '../../components/FeaturedSlideshow';
 
 /** Genre chips — `id` is matched as a substring of `movie.genre` (case-insensitive). */
 const categories = [
@@ -48,37 +52,60 @@ const categories = [
   { id: 'Western', label: 'Western', icon: '🤠' },
 ];
 
+function PosterArt({ movie, style }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [movie.posterUrl]);
+  if (movie.posterUrl && !failed) {
+    return <Image source={{ uri: movie.posterUrl }} style={style} resizeMode="cover" onError={() => setFailed(true)} accessibilityLabel={`${movie.title} cover`} />;
+  }
+  return (
+    <View style={[style, styles.posterFallback]}>
+      <Ionicons name="film-outline" size={34} color="#9c9ca8" />
+    </View>
+  );
+}
+
 export default function MovieListScreen({ navigation }) {
   const { user, logout } = useContext(AuthContext);
   const isAdmin = user?.role === 'admin';
   const tabBarHeight = useBottomTabBarHeight();
+  const { width: windowWidth } = useWindowDimensions();
+  const contentWidth = Math.min(windowWidth - 32, 1200);
+  const columns = contentWidth >= 900 ? 5 : contentWidth >= 650 ? 4 : contentWidth >= 470 ? 3 : 2;
+  const cardWidth = (contentWidth - (columns - 1) * 14) / columns;
 
   const [movies, setMovies] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [fetchError, setFetchError] = useState('');
   const [search, setSearch] = useState('');
   const [activeCategory, setActiveCategory] = useState('All');
   const [pendingDeleteMovie, setPendingDeleteMovie] = useState(null);
   const [deleteMovieSubmitting, setDeleteMovieSubmitting] = useState(false);
+  const [movieActionMessage, setMovieActionMessage] = useState(null);
   const [searchFocused, setSearchFocused] = useState(false);
   const [renderSearchDropdown, setRenderSearchDropdown] = useState(false);
   const dropdownAnim = useRef(new Animated.Value(0)).current;
 
-  const fetchMovies = async () => {
+  const fetchMovies = useCallback(async () => {
     try {
       const res = await api.get('/movies');
-      setMovies(res.data);
+      setMovies(Array.isArray(res.data) ? res.data : []);
+      setFetchError('');
     } catch (err) {
-      console.log('Error fetching movies:', err.message);
+      setFetchError(
+        err.response?.data?.message ||
+        'Could not load the movie catalog. Check that the local API and database are available.'
+      );
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  };
-
-  useEffect(() => {
-    fetchMovies();
   }, []);
+
+  useFocusEffect(useCallback(() => {
+    fetchMovies();
+  }, [fetchMovies]));
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -103,14 +130,25 @@ export default function MovieListScreen({ navigation }) {
   }, [movies, activeCategory, search]);
 
   const nowInCinemas = useMemo(
-    () => filteredMovies.filter(movie => movie.status === 'Now Showing'),
+    () => filteredMovies.filter(movie => movie.mediaType !== 'series' && movie.status === 'Now Showing'),
     [filteredMovies]
   );
 
   const comingSoonMovies = useMemo(
-    () => filteredMovies.filter(movie => movie.status === 'Coming Soon'),
+    () => filteredMovies.filter(movie => movie.mediaType !== 'series' && movie.status === 'Coming Soon'),
     [filteredMovies]
   );
+
+  const seriesMovies = useMemo(
+    () => filteredMovies.filter(movie => movie.mediaType === 'series'),
+    [filteredMovies]
+  );
+
+  const featuredSlides = useMemo(() => {
+    const eligible = filteredMovies.filter(movie => movie.mediaType !== 'series' && (movie.backdropUrl || movie.posterUrl));
+    const trending = eligible.filter(movie => movie.isTrending);
+    return (trending.length >= 2 ? trending : eligible).slice(0, 5);
+  }, [filteredMovies]);
 
   const adminMovies = useMemo(() => {
     if (!search.trim()) return movies;
@@ -151,14 +189,20 @@ export default function MovieListScreen({ navigation }) {
   const confirmDeleteMovie = async () => {
     if (!pendingDeleteMovie?._id) return;
     const id = pendingDeleteMovie._id;
+    setMovieActionMessage(null);
     try {
       setDeleteMovieSubmitting(true);
       await api.delete(`/movies/${id}`);
       setMovies(prev => prev.filter(movie => movie._id !== id));
       setPendingDeleteMovie(null);
-      Alert.alert('Success', 'Movie archived. It no longer appears in the catalog; bookings and reviews keep the title.');
+      setMovieActionMessage({
+        text: 'Movie archived. It no longer appears in the catalog; past bookings and reviews are unchanged.',
+      });
     } catch (err) {
-      Alert.alert('Archive failed', err.response?.data?.message || 'Unable to archive movie');
+      setMovieActionMessage({
+        error: true,
+        text: err.response?.data?.message || 'Unable to archive movie. Check that the local API is available.',
+      });
     } finally {
       setDeleteMovieSubmitting(false);
     }
@@ -166,19 +210,26 @@ export default function MovieListScreen({ navigation }) {
 
   const renderPosterCard = ({ item }) => (
     <TouchableOpacity
-      style={styles.posterCard}
+      style={[styles.posterCard, { width: cardWidth }]}
       activeOpacity={0.85}
       delayPressIn={70}
       onPress={() => navigation.navigate('MovieDetail', { movieId: item._id })}
     >
-      {item.posterUrl ? (
-        <Image source={{ uri: item.posterUrl }} style={styles.posterImage} />
-      ) : (
-        <View style={styles.posterFallback}>
-          <Text style={styles.posterFallbackEmoji}>🎬</Text>
-        </View>
-      )}
+      <PosterArt movie={item} style={styles.posterImage} />
+      <View style={styles.posterBadge}>
+        <Text style={styles.posterBadgeText}>{item.mediaType === 'series' ? 'SERIES' : item.status === 'Now Showing' ? 'NOW SHOWING' : 'COMING SOON'}</Text>
+      </View>
+      <View style={styles.posterInfo}>
+        <Text style={styles.posterTitle} numberOfLines={2}>{item.title}</Text>
+        <Text style={styles.posterMeta} numberOfLines={1}>{item.genre.split(',')[0]} · {item.duration} min</Text>
+      </View>
     </TouchableOpacity>
+  );
+
+  const renderPosterGrid = items => (
+    <View style={styles.posterGrid}>
+      {items.map(item => <View key={item._id}>{renderPosterCard({ item })}</View>)}
+    </View>
   );
 
   const renderPopularRow = ({ item }) => (
@@ -201,11 +252,13 @@ export default function MovieListScreen({ navigation }) {
           {item.title}
         </Text>
         <Text style={styles.popularMeta} numberOfLines={1}>
-          {item.genre} • {item.duration} min
+          {item.genre} • {item.mediaType === 'series' ? `Typical episode · ${item.duration} min` : `${item.duration} min`}
         </Text>
         <View style={styles.badgeRow}>
           <View style={styles.statusBadge}>
-            <Text style={styles.statusBadgeText}>{item.status}</Text>
+            <Text style={styles.statusBadgeText}>
+              {item.mediaType === 'series' ? 'TV Series' : item.status}
+            </Text>
           </View>
           {item.isTrending && (
             <View style={styles.trendingBadge}>
@@ -264,12 +317,14 @@ export default function MovieListScreen({ navigation }) {
             {item.title}
           </Text>
           <Text style={styles.popularMeta} numberOfLines={1}>
-            {item.genre} • {item.duration} min
+            {item.genre} • {item.mediaType === 'series' ? `Typical episode · ${item.duration} min` : `${item.duration} min`}
           </Text>
         </TouchableOpacity>
         <View style={styles.badgeRow}>
           <View style={styles.statusBadge}>
-            <Text style={styles.statusBadgeText}>{item.status}</Text>
+            <Text style={styles.statusBadgeText}>
+              {item.mediaType === 'series' ? 'TV Series' : item.status}
+            </Text>
           </View>
           {item.isTrending && (
             <View style={styles.trendingBadge}>
@@ -320,27 +375,28 @@ export default function MovieListScreen({ navigation }) {
       >
         <View style={styles.topBanner}>
           <View style={styles.header}>
-            <View>
-              <Text style={styles.greeting}>Hello, {user?.name || 'User'}</Text>
-              <Text style={styles.subtitle}>Let's book your favorite film</Text>
-            </View>
+            <BrandLogo />
             <View style={styles.headerButtons}>
-              <TouchableOpacity style={styles.iconButton} onPress={logout}>
-                <Text style={styles.iconText}>⎋</Text>
+              <TouchableOpacity style={styles.iconButton} onPress={logout} accessibilityLabel="Sign out">
+                <Ionicons name="log-out-outline" size={21} color="#e8e8ec" />
               </TouchableOpacity>
             </View>
           </View>
         </View>
 
-        <TextInput
-          style={styles.search}
-          placeholder="Search movie title..."
-          placeholderTextColor="#666"
-          value={search}
-          onChangeText={setSearch}
-          onFocus={() => setSearchFocused(true)}
-          onBlur={() => setTimeout(() => setSearchFocused(false), 140)}
-        />
+        <View style={styles.searchWrap}>
+          <Ionicons name="search" size={19} color="#a7a7b2" />
+          <TextInput
+            style={styles.search}
+            placeholder="Search movies, stories, and more"
+            placeholderTextColor="#8b8b98"
+            value={search}
+            onChangeText={setSearch}
+            onFocus={() => setSearchFocused(true)}
+            onBlur={() => setTimeout(() => setSearchFocused(false), 140)}
+          />
+          {search ? <TouchableOpacity onPress={() => setSearch('')} accessibilityLabel="Clear search"><Ionicons name="close-circle" size={19} color="#a7a7b2" /></TouchableOpacity> : null}
+        </View>
         {renderSearchDropdown && (
           <Animated.View
             style={[
@@ -380,21 +436,59 @@ export default function MovieListScreen({ navigation }) {
             )}
           </Animated.View>
         )}
+        {movieActionMessage ? (
+          <Text
+            style={[styles.actionNotice, movieActionMessage.error && styles.actionNoticeError]}
+            accessibilityRole={movieActionMessage.error ? 'alert' : 'status'}
+          >
+            {movieActionMessage.text}
+          </Text>
+        ) : null}
 
         {isAdmin ? (
           <>
             <View style={[styles.sectionHeader, styles.adminSectionHeader]}>
               <Text style={[styles.sectionTitle, styles.adminSectionTitle]}>All Movies</Text>
             </View>
-            {adminMovies.length === 0 ? (
-              <Text style={styles.empty}>No movies found</Text>
+            {fetchError ? (
+              <View style={styles.emptyState}>
+                <Text style={styles.emptyIcon}>⚠️</Text>
+                <Text style={styles.emptyTitle}>Catalog unavailable</Text>
+                <Text style={styles.emptyDescription}>{fetchError}</Text>
+                <TouchableOpacity style={styles.emptyButton} onPress={fetchMovies}>
+                  <Text style={styles.emptyButtonText}>Try again</Text>
+                </TouchableOpacity>
+              </View>
+            ) : adminMovies.length === 0 ? (
+              <View style={styles.emptyState}>
+                <Text style={styles.emptyIcon}>🎞️</Text>
+                <Text style={styles.emptyTitle}>{movies.length ? 'No matching movies' : 'Your catalog starts here'}</Text>
+                <Text style={styles.emptyDescription}>
+                  {movies.length
+                    ? 'Try another title or clear your search.'
+                    : 'Add a movie to save it to the database and make it visible in the catalog.'}
+                </Text>
+                {!movies.length && (
+                  <TouchableOpacity
+                    style={styles.emptyButton}
+                    onPress={() => navigation.navigate('CreateMovie')}
+                  >
+                    <Text style={styles.emptyButtonText}>Add your first movie</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
             ) : (
               adminMovies.map(item => <View key={item._id}>{renderAdminMovieRow({ item })}</View>)
             )}
           </>
         ) : (
           <>
-            <Text style={styles.sectionTitle}>Categories</Text>
+            {featuredSlides.length && !search.trim() && activeCategory === 'All' ? <FeaturedSlideshow movies={featuredSlides} navigation={navigation} /> : null}
+
+            <View style={styles.categoryHeading}>
+              <Text style={styles.sectionTitle}>Explore genres</Text>
+              <Text style={styles.sectionHint}>{movies.length} titles</Text>
+            </View>
             <FlatList
               horizontal
               nestedScrollEnabled
@@ -420,55 +514,97 @@ export default function MovieListScreen({ navigation }) {
               }}
             />
 
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>Now in cinemas</Text>
-              <TouchableOpacity
-                onPress={() =>
-                  navigation.navigate('BrowseMovies', {
-                    status: 'Now Showing',
-                    category: activeCategory,
-                    search: search.trim(),
-                  })
-                }
-                hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }}
-              >
-                <Text style={styles.seeAll}>See all</Text>
-              </TouchableOpacity>
-            </View>
-            {nowInCinemas.length ? (
-              <FlatList
-                horizontal
-                nestedScrollEnabled
-                showsHorizontalScrollIndicator={false}
-                data={nowInCinemas}
-                keyExtractor={item => item._id}
-                renderItem={renderPosterCard}
-                contentContainerStyle={styles.posterRail}
-                keyboardShouldPersistTaps="handled"
-              />
+            {fetchError ? (
+              <View style={styles.emptyState}>
+                <Text style={styles.emptyIcon}>⚠️</Text>
+                <Text style={styles.emptyTitle}>Catalog unavailable</Text>
+                <Text style={styles.emptyDescription}>{fetchError}</Text>
+                <TouchableOpacity style={styles.emptyButton} onPress={fetchMovies}>
+                  <Text style={styles.emptyButtonText}>Try again</Text>
+                </TouchableOpacity>
+              </View>
+            ) : movies.length === 0 ? (
+              <View style={styles.emptyState}>
+                <Text style={styles.emptyIcon}>🍿</Text>
+                <Text style={styles.emptyTitle}>The show is about to start</Text>
+                <Text style={styles.emptyDescription}>
+                  No movies have been added yet. Check back after an administrator updates the catalog.
+                </Text>
+              </View>
+            ) : filteredMovies.length === 0 ? (
+              <View style={styles.emptyState}>
+                <Text style={styles.emptyIcon}>🔎</Text>
+                <Text style={styles.emptyTitle}>No titles match your filters</Text>
+                <Text style={styles.emptyDescription}>
+                  Try another search or choose a different category.
+                </Text>
+                <TouchableOpacity
+                  style={styles.emptyButton}
+                  onPress={() => {
+                    setSearch('');
+                    setActiveCategory('All');
+                  }}
+                >
+                  <Text style={styles.emptyButtonText}>Clear filters</Text>
+                </TouchableOpacity>
+              </View>
             ) : (
-              <Text style={styles.empty}>No current showings found</Text>
-            )}
+              <>
+                {nowInCinemas.length || comingSoonMovies.length ? (
+                  <>
+                    <View style={styles.sectionHeader}>
+                      <View><Text style={styles.sectionEyebrow}>ON THE BIG SCREEN</Text><Text style={styles.sectionTitle}>Now in cinemas</Text></View>
+                      <TouchableOpacity
+                        onPress={() =>
+                          navigation.navigate('BrowseMovies', {
+                            status: 'Now Showing',
+                            category: activeCategory,
+                            search: search.trim(),
+                          })
+                        }
+                        hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }}
+                      >
+                        <Text style={styles.seeAll}>See all</Text>
+                      </TouchableOpacity>
+                    </View>
+                    {nowInCinemas.length ? (
+                      renderPosterGrid(nowInCinemas)
+                    ) : (
+                      <Text style={styles.empty}>No current showings match your filters.</Text>
+                    )}
 
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>Coming soon</Text>
-              <TouchableOpacity
-                onPress={() =>
-                  navigation.navigate('BrowseMovies', {
-                    status: 'Coming Soon',
-                    category: activeCategory,
-                    search: search.trim(),
-                  })
-                }
-                hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }}
-              >
-                <Text style={styles.seeAll}>See all</Text>
-              </TouchableOpacity>
-            </View>
-            {comingSoonMovies.length === 0 ? (
-              <Text style={styles.empty}>No coming soon titles match your search or category.</Text>
-            ) : (
-              comingSoonMovies.map(item => <View key={item._id}>{renderPopularRow({ item })}</View>)
+                    <View style={styles.sectionHeader}>
+                      <View><Text style={styles.sectionEyebrow}>UP NEXT</Text><Text style={styles.sectionTitle}>Coming soon</Text></View>
+                      <TouchableOpacity
+                        onPress={() =>
+                          navigation.navigate('BrowseMovies', {
+                            status: 'Coming Soon',
+                            category: activeCategory,
+                            search: search.trim(),
+                          })
+                        }
+                        hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }}
+                      >
+                        <Text style={styles.seeAll}>See all</Text>
+                      </TouchableOpacity>
+                    </View>
+                    {comingSoonMovies.length === 0 ? (
+                      <Text style={styles.empty}>No coming soon titles match your filters.</Text>
+                    ) : (
+                      renderPosterGrid(comingSoonMovies)
+                    )}
+                  </>
+                ) : null}
+
+                {seriesMovies.length > 0 ? (
+                  <>
+                    <View style={styles.sectionHeader}>
+                      <View><Text style={styles.sectionEyebrow}>MORE TO DISCOVER</Text><Text style={styles.sectionTitle}>TV Series</Text></View>
+                    </View>
+                    {renderPosterGrid(seriesMovies)}
+                  </>
+                ) : null}
+              </>
             )}
           </>
         )}
@@ -518,45 +654,44 @@ export default function MovieListScreen({ navigation }) {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#0f0f0f' },
-  content: { paddingTop: 8, paddingHorizontal: 16, paddingBottom: 28 },
+  container: { flex: 1, backgroundColor: '#0b0b10' },
+  content: { paddingTop: 8, paddingHorizontal: 16, paddingBottom: 28, width: '100%', maxWidth: 1232, alignSelf: 'center' },
   centered: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#0f0f0f' },
   topBanner: {
-    backgroundColor: '#e50914',
-    borderRadius: 28,
-    borderTopLeftRadius: 0,
-    borderTopRightRadius: 0,
-    paddingHorizontal: 18,
-    paddingTop: 18,
-    paddingBottom: 14,
-    marginBottom: 10,
-    marginHorizontal: -24,
-    borderWidth: 1,
-    borderColor: '#c80712',
+    paddingTop: 16,
+    paddingBottom: 22,
   },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  greeting: { color: '#fff', fontSize: 24, fontWeight: '700' },
-  subtitle: { color: '#ffd7db', fontSize: 14, marginTop: 4 },
+  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+  brandMark: { width: 40, height: 40, borderRadius: 12, backgroundColor: '#e50914', alignItems: 'center', justifyContent: 'center' },
+  brandName: { color: '#fff', fontSize: 19, fontWeight: '900', letterSpacing: 1.5 },
+  subtitle: { color: '#9e9eaa', fontSize: 11, marginTop: 2 },
   headerButtons: { flexDirection: 'row', gap: 10 },
   iconButton: {
     width: 40,
     height: 40,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: '#2a2a2a',
+    borderColor: '#34343d',
+    backgroundColor: '#181820',
     justifyContent: 'center',
     alignItems: 'center',
   },
   iconText: { color: '#fff', fontSize: 18, fontWeight: '600' },
-  search: {
-    borderRadius: 14,
+  searchWrap: {
+    flexDirection: 'row', alignItems: 'center', gap: 11,
+    borderRadius: 15,
     borderWidth: 1,
-    borderColor: '#2a2a2a',
+    borderColor: '#31313c',
+    backgroundColor: '#191920',
+    paddingHorizontal: 15,
+    marginBottom: 8,
+  },
+  search: {
+    flex: 1,
     color: '#fff',
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    marginTop: 0,
-    backgroundColor: '#0f0f0f',
+    paddingVertical: 14,
+    fontSize: 14,
   },
   searchDropdown: {
     marginTop: 8,
@@ -588,9 +723,31 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     fontSize: 13,
   },
-  sectionTitle: { color: '#fff', fontSize: 29, fontWeight: '700', marginTop: 22, marginBottom: 12 },
+  actionNotice: {
+    backgroundColor: '#123525',
+    borderRadius: 10,
+    color: '#a5e5c1',
+    fontSize: 13,
+    lineHeight: 19,
+    marginTop: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  actionNoticeError: { backgroundColor: '#3a171a', color: '#ffaaaa' },
+  featuredCard: { height: 276, marginTop: 16, marginBottom: 17, backgroundColor: '#1e131a', borderRadius: 22, borderWidth: 1, borderColor: '#4c2630', flexDirection: 'row', overflow: 'hidden' },
+  featuredCopy: { flex: 1, padding: 21, justifyContent: 'center', zIndex: 1 },
+  featuredEyebrow: { color: '#ff6770', fontSize: 11, fontWeight: '800', letterSpacing: 1.8, marginBottom: 13 },
+  featuredTitle: { color: '#fff', fontSize: 27, fontWeight: '900', lineHeight: 31 },
+  featuredMeta: { color: '#c4b5bd', fontSize: 12, lineHeight: 18, marginTop: 10 },
+  featuredButton: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#e50914', paddingVertical: 11, paddingHorizontal: 15, borderRadius: 9, marginTop: 18 },
+  featuredButtonText: { color: '#fff', fontSize: 13, fontWeight: '800' },
+  featuredPoster: { width: '42%', height: '100%', backgroundColor: '#25202a' },
+  categoryHeading: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', marginTop: 6 },
+  sectionHint: { color: '#858590', fontSize: 12 },
+  sectionEyebrow: { color: '#e50914', fontSize: 10, fontWeight: '800', letterSpacing: 1.7, marginBottom: 4 },
+  sectionTitle: { color: '#fff', fontSize: 22, fontWeight: '800', marginTop: 12, marginBottom: 10 },
   adminSectionTitle: { marginTop: 0, marginBottom: 8 },
-  categoryList: { paddingBottom: 8, gap: 10 },
+  categoryList: { paddingBottom: 8, gap: 9 },
   categoryChip: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -598,31 +755,63 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
     borderRadius: 26,
     borderWidth: 1,
-    borderColor: '#2a2a2a',
+    borderColor: '#34343d',
+    backgroundColor: '#1b1b23',
     gap: 6,
   },
-  categoryChipActive: { borderColor: '#e50914', backgroundColor: '#2a1113' },
+  categoryChipActive: { borderColor: '#e50914', backgroundColor: '#a10812' },
   categoryIcon: { fontSize: 13 },
   categoryLabel: { color: '#d5d5d5', fontSize: 13, fontWeight: '500' },
   categoryLabelActive: { color: '#fff' },
-  sectionHeader: { marginTop: 18, marginBottom: 8, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  sectionHeader: { marginTop: 22, marginBottom: 10, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end' },
   adminSectionHeader: { marginTop: 6, marginBottom: 2 },
   seeAll: { color: '#e50914', fontSize: 15, fontWeight: '600' },
-  posterRail: { paddingBottom: 2, gap: 12 },
+  posterGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 14, paddingBottom: 4 },
   posterCard: {
-    width: 154,
-    height: 220,
-    borderRadius: 22,
+    borderRadius: 13,
     overflow: 'hidden',
-    backgroundColor: '#1c1c1c',
+    backgroundColor: '#191920',
+    borderWidth: 1,
+    borderColor: '#303039',
   },
-  posterImage: { width: '100%', height: '100%' },
+  posterImage: { width: '100%', aspectRatio: 0.68, backgroundColor: '#252530' },
+  posterBadge: { position: 'absolute', top: 9, left: 9, backgroundColor: '#c90916', borderRadius: 5, paddingVertical: 4, paddingHorizontal: 6 },
+  posterBadgeText: { color: '#fff', fontSize: 9, fontWeight: '800', letterSpacing: 0.4 },
   posterFallback: {
-    flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#2a2a2a',
   },
+  posterInfo: { paddingHorizontal: 10, paddingVertical: 10, minHeight: 59 },
+  posterTitle: { color: '#fff', fontSize: 14, fontWeight: '700', lineHeight: 18 },
+  posterMeta: { color: '#9f9fa9', fontSize: 11, marginTop: 4 },
+  emptyState: {
+    alignItems: 'center',
+    backgroundColor: '#171717',
+    borderColor: '#2a2a2a',
+    borderRadius: 18,
+    borderWidth: 1,
+    marginTop: 18,
+    paddingHorizontal: 22,
+    paddingVertical: 28,
+  },
+  emptyIcon: { fontSize: 34, marginBottom: 10 },
+  emptyTitle: { color: '#fff', fontSize: 18, fontWeight: '700', textAlign: 'center' },
+  emptyDescription: {
+    color: '#aaa',
+    fontSize: 14,
+    lineHeight: 21,
+    marginTop: 8,
+    maxWidth: 420,
+    textAlign: 'center',
+  },
+  emptyButton: {
+    backgroundColor: '#e50914',
+    borderRadius: 10,
+    marginTop: 18,
+    paddingHorizontal: 18,
+    paddingVertical: 11,
+  },
+  emptyButtonText: { color: '#fff', fontSize: 14, fontWeight: '700' },
   posterFallbackEmoji: { fontSize: 30 },
   popularRow: {
     flexDirection: 'row',

@@ -1,11 +1,7 @@
 import axios from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-/**
- * Netlify / production: set EXPO_PUBLIC_API_URL at build time to your Railway URL, e.g.
- * https://your-service.up.railway.app/api
- * (HTTPS required when the site is served over HTTPS.)
- */
+/** Uses the local API by default; override with frontend/.env when needed. */
 function resolveBaseURL() {
   let url = (process.env.EXPO_PUBLIC_API_URL || '').trim();
   if (!url) {

@@ -75,11 +75,14 @@ exports.createShowtime = async (req, res) => {
   try {
     const body = req.body || {};
     const { rows: movieRows } = await query(
-      `SELECT 1 FROM movies WHERE "_id" = $1 AND "deletedAt" IS NULL`,
+      `SELECT "mediaType" FROM movies WHERE "_id" = $1 AND "deletedAt" IS NULL`,
       [body.movie]
     );
     if (!movieRows.length) {
       return res.status(400).json({ message: 'Movie not found or removed from catalog' });
+    }
+    if (movieRows[0].mediaType === 'series') {
+      return res.status(400).json({ message: 'TV series entries cannot have cinema showtimes' });
     }
     const fields = Object.keys(SHOWTIME_COLUMNS).filter((key) =>
       Object.prototype.hasOwnProperty.call(body, key)
@@ -109,11 +112,14 @@ exports.updateShowtime = async (req, res) => {
     const body = req.body || {};
     if (body.movie) {
       const { rows } = await query(
-        `SELECT 1 FROM movies WHERE "_id" = $1 AND "deletedAt" IS NULL`,
+        `SELECT "mediaType" FROM movies WHERE "_id" = $1 AND "deletedAt" IS NULL`,
         [body.movie]
       );
       if (!rows.length) {
         return res.status(400).json({ message: 'Movie not found or removed from catalog' });
+      }
+      if (rows[0].mediaType === 'series') {
+        return res.status(400).json({ message: 'TV series entries cannot have cinema showtimes' });
       }
     }
 

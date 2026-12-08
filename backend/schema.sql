@@ -14,9 +14,14 @@ CREATE TABLE IF NOT EXISTS movies (
   title text NOT NULL,
   genre text NOT NULL,
   duration integer NOT NULL,
+  "mediaType" text NOT NULL DEFAULT 'movie'
+    CONSTRAINT movies_media_type_check
+    CHECK ("mediaType" IN ('movie', 'series')),
   "releaseDate" timestamptz,
   description text,
   "posterUrl" text,
+  "backdropUrl" text,
+  "streamUrl" text,
   status text NOT NULL DEFAULT 'Coming Soon'
     CHECK (status IN ('Now Showing', 'Coming Soon')),
   "isTrending" boolean NOT NULL DEFAULT false,
@@ -24,6 +29,22 @@ CREATE TABLE IF NOT EXISTS movies (
   "createdAt" timestamptz NOT NULL DEFAULT now(),
   "updatedAt" timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE movies
+  ADD COLUMN IF NOT EXISTS "mediaType" text NOT NULL DEFAULT 'movie';
+ALTER TABLE movies
+  ADD COLUMN IF NOT EXISTS "backdropUrl" text,
+  ADD COLUMN IF NOT EXISTS "streamUrl" text;
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'movies_media_type_check' AND conrelid = 'movies'::regclass
+  ) THEN
+    ALTER TABLE movies
+      ADD CONSTRAINT movies_media_type_check CHECK ("mediaType" IN ('movie', 'series'));
+  END IF;
+END
+$$;
 
 CREATE TABLE IF NOT EXISTS showtimes (
   "_id" text PRIMARY KEY,

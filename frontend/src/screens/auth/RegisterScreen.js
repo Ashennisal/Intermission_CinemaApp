@@ -1,10 +1,11 @@
 import React, { useState, useContext } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity,
-  StyleSheet, ActivityIndicator, Alert, KeyboardAvoidingView,
+  StyleSheet, ActivityIndicator, KeyboardAvoidingView,
   Platform, ScrollView
 } from 'react-native';
 import { AuthContext } from '../../context/AuthContext';
+import BrandLogo from '../../components/BrandLogo';
 
 export default function RegisterScreen({ navigation }) {
   const { register } = useContext(AuthContext);
@@ -14,18 +15,20 @@ export default function RegisterScreen({ navigation }) {
   const [password, setPassword] = useState('');
   const [confirm,  setConfirm]  = useState('');
   const [loading,  setLoading]  = useState(false);
+  const [error,    setError]    = useState('');
 
   const handleRegister = async () => {
+    setError('');
     if (!name || !email || !password || !confirm) {
-      Alert.alert('Error', 'Please fill in all fields');
+      setError('Please fill in all fields');
       return;
     }
     if (password !== confirm) {
-      Alert.alert('Error', 'Passwords do not match');
+      setError('Passwords do not match');
       return;
     }
     if (password.length < 6) {
-      Alert.alert('Error', 'Password must be at least 6 characters');
+      setError('Password must be at least 6 characters');
       return;
     }
     try {
@@ -35,14 +38,14 @@ export default function RegisterScreen({ navigation }) {
       const msg =
         err.response?.data?.message ||
         (err.code === 'ECONNABORTED'
-          ? 'Request timed out. Set EXPO_PUBLIC_API_URL in Netlify to your full Railway URL (https://…/api) and redeploy.'
+          ? 'The local API request timed out. Check that the backend is running and frontend/.env points to http://localhost:5000/api.'
           : null) ||
         (err.message === 'Network Error'
-          ? 'Cannot reach the API. Use https://your-app.up.railway.app/api in Netlify env and redeploy.'
+          ? 'Cannot reach the local API. Start the backend and check frontend/.env.'
           : null) ||
         err.message ||
         'Something went wrong';
-      Alert.alert('Registration Failed', msg);
+      setError(msg);
     } finally {
       setLoading(false);
     }
@@ -55,7 +58,7 @@ export default function RegisterScreen({ navigation }) {
     >
       <ScrollView contentContainerStyle={styles.inner} keyboardShouldPersistTaps="handled">
 
-        <Text style={styles.title}>Intermission</Text>
+        <BrandLogo large centered />
         <Text style={styles.subtitle}>Create your account</Text>
 
         <TextInput
@@ -93,6 +96,8 @@ export default function RegisterScreen({ navigation }) {
           onChangeText={setConfirm}
           secureTextEntry
         />
+
+        {error ? <Text style={styles.error} accessibilityRole="alert">{error}</Text> : null}
 
         <TouchableOpacity
           style={[styles.button, loading && styles.buttonDisabled]}
@@ -137,6 +142,12 @@ const styles = StyleSheet.create({
     color: '#999',
     textAlign: 'center',
     marginBottom: 36,
+  },
+  error: {
+    color: '#ff6b6b',
+    textAlign: 'center',
+    fontSize: 14,
+    marginBottom: 12,
   },
   input: {
     backgroundColor: '#1c1c1c',

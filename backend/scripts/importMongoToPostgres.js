@@ -49,6 +49,10 @@ async function main() {
     for (const collection of ['users', 'movies', 'showtimes', 'bookings', 'feedbacks', 'suggestions']) {
       data[collection] = await source.collection(collection).find({}).toArray();
     }
+    const sourceRecordCount = Object.values(data).reduce((total, records) => total + records.length, 0);
+    if (sourceRecordCount === 0) {
+      throw new Error('The MongoDB source collections are empty; refusing to import no records.');
+    }
     const emailCounts = new Map();
     for (const user of data.users) {
       const email = String(user.email || '').trim().toLowerCase();
@@ -73,7 +77,22 @@ async function main() {
           + (SELECT count(*) FROM suggestions) AS count`
       );
       if (Number(rows[0].count) > 0) {
-        throw new Error('The PostgreSQL database is not empty. Refusing to import and risk overwriting data.');
+        if (!process.argv.includes('--replace-seed-admin')) {
+          throw new Error(
+            'PostgreSQL contains records. If the only record is the development seed admin, rerun with --replace-seed-admin.'
+          );
+        }
+
+        const { rows: seedRows } = await client.query(
+          `SELECT "_id" FROM users
+           WHERE role = 'admin' AND lower(btrim(email)) = 'admin@cinema.local'`
+        );
+        if (Number(rows[0].count) !== 1 || seedRows.length !== 1) {
+          throw new Error(
+            'Refusing to replace existing data: the development seed admin must be the sole row across all application tables.'
+          );
+        }
+        await client.query(`DELETE FROM users WHERE "_id" = $1`, [seedRows[0]._id]);
       }
 
       await insertRows(client, 'users',

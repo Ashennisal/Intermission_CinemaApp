@@ -8,9 +8,13 @@ function normalizeEmail(email) {
 
 exports.register = async (req, res) => {
   try {
-    const { name, email, password, role } = req.body;
-    const normalizedEmail = normalizeEmail(email);
+    const name = String(req.body?.name || '').trim();
+    const normalizedEmail = normalizeEmail(req.body?.email);
+    const password = req.body?.password;
     if (!normalizedEmail) return res.status(400).json({ message: 'Email is required' });
+    if (!name || typeof password !== 'string' || password.length < 6) {
+      return res.status(400).json({ message: 'Name and a password of at least 6 characters are required' });
+    }
 
     const existing = await query(
       'SELECT 1 FROM users WHERE lower(btrim(email)) = $1 LIMIT 1',
@@ -23,9 +27,9 @@ exports.register = async (req, res) => {
     const hashedPassword = await bcrypt.hash(password, 10);
     const { rows } = await query(
       `INSERT INTO users ("_id", name, email, password, role)
-       VALUES (gen_random_uuid()::text, $1, $2, $3, $4)
+       VALUES (gen_random_uuid()::text, $1, $2, $3, 'user')
        RETURNING "_id", name, role`,
-      [name, normalizedEmail, hashedPassword, role || 'user']
+      [name, normalizedEmail, hashedPassword]
     );
     const user = rows[0];
     const token = jwt.sign(

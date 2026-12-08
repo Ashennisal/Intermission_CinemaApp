@@ -58,6 +58,9 @@ exports.getBooking = async (req, res) => {
   try {
     const { rows } = await query(`SELECT * FROM bookings WHERE "_id" = $1`, [req.params.id]);
     if (!rows[0]) return res.status(404).json({ message: 'Booking not found' });
+    if (req.user.role !== 'admin' && String(rows[0].user) !== String(req.user.id)) {
+      return res.status(403).json({ message: 'Not authorized' });
+    }
     res.json((await prepareBookings(rows, true))[0]);
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -137,7 +140,8 @@ exports.createBooking = async (req, res) => {
     await client.query('BEGIN');
     const { rows: showtimes } = await client.query(
       `SELECT s.*, jsonb_build_object(
-        '_id', m."_id", 'title', m.title, 'posterUrl', m."posterUrl", 'duration', m.duration
+        '_id', m."_id", 'title', m.title, 'posterUrl', m."posterUrl",
+        'duration', m.duration, 'mediaType', m."mediaType"
       ) AS movie
        FROM showtimes s JOIN movies m ON m."_id" = s.movie
        WHERE s."_id" = $1 FOR UPDATE OF s`,
@@ -147,6 +151,10 @@ exports.createBooking = async (req, res) => {
     if (!showtime) {
       await client.query('ROLLBACK');
       return res.status(404).json({ message: 'Showtime not found' });
+    }
+    if (showtime.movie?.mediaType === 'series') {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ message: 'TV series entries cannot be booked as cinema screenings' });
     }
 
     const { rows: soldRows } = await client.query(

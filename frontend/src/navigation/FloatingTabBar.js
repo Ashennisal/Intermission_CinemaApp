@@ -31,7 +31,7 @@ const TAB_CONFIG = {
   CreateMovieTab: {
     activeIcon: 'add-circle',
     inactiveIcon: 'add-circle-outline',
-    label: 'Add Movie',
+    label: 'Add Title',
   },
   AdminShowtimes: {
     activeIcon: 'calendar',

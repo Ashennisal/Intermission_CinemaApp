@@ -8,6 +8,7 @@
     "start": "node server.js",
     "dev": "nodemon server.js",
     "import:mongo": "node scripts/importMongoToPostgres.js",
+    "seed:movies": "node scripts/seedSampleMovies.js",
     "dupes:email": "node scripts/findDuplicateEmailsCase.js",
     "db:wipe": "node scripts/wipeDatabase.js"
   },
@@ -22,7 +23,8 @@
     "express": "^5.2.1",
     "jsonwebtoken": "^9.0.3",
     "mongodb": "^7.10.0",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "swagger-ui-express": "^5.0.1"
   },
   "devDependencies": {
     "nodemon": "^3.1.14"
