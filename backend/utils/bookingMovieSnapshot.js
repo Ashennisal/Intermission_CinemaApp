@@ -1,62 +1,41 @@
-const Movie = require('../models/Movie');
+const { query } = require('../config/database');
 
-/**
- * Load movies by id (includes catalog-archived rows) and attach to each plain booking's `showtime.movie`.
- * Use after `populate('showtime')` **without** nested `populate('movie')`, so the ref id is never lost.
- */
-async function resolveMoviesOntoPlainBookings(plainOs) {
-  if (!Array.isArray(plainOs) || plainOs.length === 0) return plainOs;
-  const ids = [];
-  for (const o of plainOs) {
-    const st = o.showtime;
-    if (!st?.movie) continue;
-    const mid = st.movie;
-    const id =
-      typeof mid === 'object' && mid._id != null ? String(mid._id) : String(mid);
-    if (id && id !== 'undefined' && id !== 'null') ids.push(id);
-  }
-  const unique = [...new Set(ids)];
-  if (unique.length === 0) return plainOs;
+async function resolveMoviesOntoPlainBookings(bookings) {
+  const ids = [...new Set(bookings
+    .map((booking) => booking.showtime?.movie)
+    .filter(Boolean)
+    .map((movie) => String(typeof movie === 'object' && movie._id != null ? movie._id : movie)))];
+  if (!ids.length) return bookings;
 
-  const movies = await Movie.find({ _id: { $in: unique } })
-    .select('title genre posterUrl duration')
-    .lean();
-  const map = new Map(movies.map(m => [String(m._id), m]));
-
-  for (const o of plainOs) {
-    const st = o.showtime;
-    if (!st?.movie) continue;
-    const mid = st.movie;
-    const key =
-      typeof mid === 'object' && mid._id != null ? String(mid._id) : String(mid);
-    if (map.has(key)) {
-      st.movie = map.get(key);
+  const { rows } = await query(
+    `SELECT "_id", title, genre, "posterUrl", duration
+     FROM movies WHERE "_id" = ANY($1::text[])`,
+    [ids]
+  );
+  const movies = new Map(rows.map((movie) => [movie._id, movie]));
+  for (const booking of bookings) {
+    const movieId = booking.showtime?.movie;
+    if (movieId && movies.has(String(movieId))) {
+      booking.showtime.movie = movies.get(String(movieId));
     }
   }
-  return plainOs;
+  return bookings;
 }
 
-/**
- * If movie doc is still missing (hard-deleted), rebuild `showtime.movie` from fields stored on the booking.
- */
-function mergeMovieSnapshotIntoBookingPlain(o) {
-  if (!o?.showtime) return o;
-  const st = o.showtime;
-  const m = st.movie;
-  const hasTitle = m && typeof m.title === 'string' && m.title.trim().length > 0;
-  if (hasTitle) return o;
-  const snap = o.movieTitle && String(o.movieTitle).trim();
-  if (snap) {
-    const mid = o.movieRef || st.movie;
-    st.movie = {
-      _id: mid,
-      title: o.movieTitle,
-      posterUrl: o.moviePosterUrl || undefined,
-      duration:
-        typeof o.movieDuration === 'number' && o.movieDuration > 0 ? o.movieDuration : undefined,
+function mergeMovieSnapshotIntoBookingPlain(booking) {
+  if (!booking?.showtime) return booking;
+  const movie = booking.showtime.movie;
+  if (movie && typeof movie.title === 'string' && movie.title.trim()) return booking;
+
+  if (booking.movieTitle && String(booking.movieTitle).trim()) {
+    booking.showtime.movie = {
+      _id: booking.movieRef || booking.showtime.movie,
+      title: booking.movieTitle,
+      posterUrl: booking.moviePosterUrl || undefined,
+      duration: booking.movieDuration || undefined,
     };
   }
-  return o;
+  return booking;
 }
 
 module.exports = {

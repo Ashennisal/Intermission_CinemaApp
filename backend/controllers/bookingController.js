@@ -1,224 +1,249 @@
-const Booking  = require('../models/Booking');
-const Showtime = require('../models/Showtime');
-const Movie    = require('../models/Movie');
-const {
-  getConfirmedSeatsSoldCount,
-  remainingFromTotalAndSold,
-  withComputedAvailableOne,
-} = require('../utils/showtimeAvailability');
+const { pool, query } = require('../config/database');
 const { isShowEnded, showEndMsUtc } = require('../utils/showtimeTiming');
 const {
   mergeMovieSnapshotIntoBookingPlain,
   resolveMoviesOntoPlainBookings,
 } = require('../utils/bookingMovieSnapshot');
 
-async function enrichBookingShowtime(booking) {
-  if (!booking) return booking;
-  const o = booking.toObject ? booking.toObject() : { ...booking };
-  if (o.showtime) {
-    o.showtime = await withComputedAvailableOne(o.showtime);
-  }
-  return o;
-}
-
-async function enrichBookingForClient(booking) {
-  const o = await enrichBookingShowtime(booking);
-  await resolveMoviesOntoPlainBookings([o]);
-  return mergeMovieSnapshotIntoBookingPlain(o);
-}
-
-async function enrichManyBookingsForClient(bookings) {
-  const plainOs = await Promise.all(bookings.map(b => enrichBookingShowtime(b)));
-  await resolveMoviesOntoPlainBookings(plainOs);
-  return plainOs.map(o => mergeMovieSnapshotIntoBookingPlain(o));
-}
-
-// GET all bookings (admin)
-exports.getBookings = async (req, res) => {
-  try {
-    const bookings = await Booking.find()
-      .populate('user', 'name email')
-      .populate('showtime');
-    const out = await enrichManyBookingsForClient(bookings);
-    res.json(out);
-  } catch (err) {
-    res.status(500).json({ message: err.message });
-  }
-};
-
-// GET single booking
-exports.getBooking = async (req, res) => {
-  try {
-    const booking = await Booking.findById(req.params.id)
-      .populate('user', 'name email')
-      .populate('showtime');
-    if (!booking) return res.status(404).json({ message: 'Booking not found' });
-    res.json(await enrichBookingForClient(booking));
-  } catch (err) {
-    res.status(500).json({ message: err.message });
-  }
-};
-
-// GET bookings for logged in user
-exports.getMyBookings = async (req, res) => {
-  try {
-    const bookings = await Booking.find({ user: req.user.id }).populate('showtime');
-    const out = await enrichManyBookingsForClient(bookings);
-    res.json(out);
-  } catch (err) {
-    res.status(500).json({ message: err.message });
-  }
-};
-
-// Unique movies from confirmed bookings whose screening has ended (for feedback / "watched")
-exports.getMyWatchedMovies = async (req, res) => {
-  try {
-    const bookings = await Booking.find({ user: req.user.id, status: 'confirmed' }).populate(
-      'showtime'
-    );
-    const plainOs = await enrichManyBookingsForClient(bookings);
-    const bestByMovie = new Map();
-    for (const o of plainOs) {
-      const st = o.showtime;
-      const m = st?.movie;
-      if (!st || !m || !String(m.title || '').trim()) continue;
-      if (!isShowEnded(st, m.duration)) continue;
-      const id = String(m._id || o.movieRef || st._id);
-      const endMs = showEndMsUtc(st, m.duration);
-      const prev = bestByMovie.get(id);
-      if (!prev || endMs > prev.endMs) {
-        bestByMovie.set(id, { movie: m, lastEndedAt: new Date(endMs).toISOString(), endMs });
+async function attachRelated(bookings, includeUser) {
+  const showtimeIds = [...new Set(bookings.map((b) => b.showtime).filter(Boolean))];
+  const userIds = includeUser ? [...new Set(bookings.map((b) => b.user).filter(Boolean))] : [];
+  const movieIds = [];
+  const showtimes = showtimeIds.length
+    ? (await query(`SELECT * FROM showtimes WHERE "_id" = ANY($1::text[])`, [showtimeIds])).rows
+    : [];
+  const users = userIds.length
+    ? (await query(`SELECT "_id", name, email FROM users WHERE "_id" = ANY($1::text[])`, [userIds])).rows
+    : [];
+  movieIds.push(...showtimes.map((s) => s.movie).filter(Boolean));
+  const movies = movieIds.length
+    ? (await query(
+      `SELECT "_id", title, genre, duration, "posterUrl", status
+       FROM movies WHERE "_id" = ANY($1::text[])`,
+      [movieIds]
+    )).rows
+    : [];
+  const showtimeById = new Map(showtimes.map((s) => [s._id, s]));
+  const userById = new Map(users.map((u) => [u._id, u]));
+  const movieById = new Map(movies.map((m) => [m._id, m]));
+  for (const booking of bookings) {
+    if (includeUser) booking.user = userById.get(booking.user) || booking.user;
+    if (booking.showtime) {
+      const showtime = showtimeById.get(booking.showtime);
+      if (showtime) {
+        if (showtime.movie) showtime.movie = movieById.get(showtime.movie) || showtime.movie;
+        booking.showtime = showtime;
       }
     }
-    const rows = Array.from(bestByMovie.values()).map(({ movie, lastEndedAt }) => ({
+  }
+  return bookings;
+}
+
+async function prepareBookings(bookings, includeUser = false) {
+  await attachRelated(bookings, includeUser);
+  await resolveMoviesOntoPlainBookings(bookings);
+  return bookings.map(mergeMovieSnapshotIntoBookingPlain);
+}
+
+exports.getBookings = async (req, res) => {
+  try {
+    const { rows } = await query(`SELECT * FROM bookings ORDER BY "createdAt" DESC`);
+    res.json(await prepareBookings(rows, true));
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+};
+
+exports.getBooking = async (req, res) => {
+  try {
+    const { rows } = await query(`SELECT * FROM bookings WHERE "_id" = $1`, [req.params.id]);
+    if (!rows[0]) return res.status(404).json({ message: 'Booking not found' });
+    res.json((await prepareBookings(rows, true))[0]);
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+};
+
+exports.getMyBookings = async (req, res) => {
+  try {
+    const { rows } = await query(
+      `SELECT * FROM bookings WHERE "user" = $1 ORDER BY "createdAt" DESC`,
+      [req.user.id]
+    );
+    res.json(await prepareBookings(rows));
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+};
+
+exports.getMyWatchedMovies = async (req, res) => {
+  try {
+    const { rows } = await query(
+      `SELECT * FROM bookings WHERE "user" = $1 AND status = 'confirmed'`,
+      [req.user.id]
+    );
+    const bookings = await prepareBookings(rows);
+    const bestByMovie = new Map();
+    for (const booking of bookings) {
+      const showtime = booking.showtime;
+      const movie = showtime?.movie;
+      if (!showtime || !movie || !String(movie.title || '').trim()) continue;
+      if (!isShowEnded(showtime, movie.duration)) continue;
+      const id = String(movie._id || booking.movieRef || showtime._id);
+      const endMs = showEndMsUtc(showtime, movie.duration);
+      const previous = bestByMovie.get(id);
+      if (!previous || endMs > previous.endMs) {
+        bestByMovie.set(id, {
+          movie,
+          lastEndedAt: new Date(endMs).toISOString(),
+          endMs,
+        });
+      }
+    }
+    const rowsOut = Array.from(bestByMovie.values()).map(({ movie, lastEndedAt }) => ({
       movie,
       lastEndedAt,
     }));
-    rows.sort((a, b) => (a.lastEndedAt < b.lastEndedAt ? 1 : -1));
-    res.json(rows);
+    rowsOut.sort((a, b) => (a.lastEndedAt < b.lastEndedAt ? 1 : -1));
+    res.json(rowsOut);
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
 };
 
-// Confirmed seat IDs already taken for a showtime (for seat map UI)
 exports.getTakenSeatsForShowtime = async (req, res) => {
   try {
-    const bookings = await Booking.find({
-      showtime: req.params.showtimeId,
-      status:   'confirmed',
-    }).select('seats');
-    const takenSeats = bookings.flatMap(b => b.seats);
-    res.json({ takenSeats });
+    const { rows } = await query(
+      `SELECT seats FROM bookings WHERE showtime = $1 AND status = 'confirmed'`,
+      [req.params.showtimeId]
+    );
+    res.json({ takenSeats: rows.flatMap((booking) => booking.seats || []) });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
 };
 
-// POST create booking (with seat deduction)
 exports.createBooking = async (req, res) => {
+  if (req.user?.role === 'admin') {
+    return res.status(403).json({ message: 'Staff accounts cannot make bookings' });
+  }
+  const { showtimeId, seats } = req.body;
+  if (!Array.isArray(seats) || seats.length === 0) {
+    return res.status(400).json({ message: 'Select at least one seat' });
+  }
+
+  const client = await pool.connect();
   try {
-    if (req.user?.role === 'admin') {
-      return res.status(403).json({ message: 'Staff accounts cannot make bookings' });
+    await client.query('BEGIN');
+    const { rows: showtimes } = await client.query(
+      `SELECT s.*, jsonb_build_object(
+        '_id', m."_id", 'title', m.title, 'posterUrl', m."posterUrl", 'duration', m.duration
+      ) AS movie
+       FROM showtimes s JOIN movies m ON m."_id" = s.movie
+       WHERE s."_id" = $1 FOR UPDATE OF s`,
+      [showtimeId]
+    );
+    const showtime = showtimes[0];
+    if (!showtime) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ message: 'Showtime not found' });
     }
 
-    const { showtimeId, seats } = req.body;
-
-    if (!Array.isArray(seats) || seats.length === 0) {
-      return res.status(400).json({ message: 'Select at least one seat' });
-    }
-
-    // Step 1 — find the showtime (movie needed for snapshot on booking)
-    const showtime = await Showtime.findById(showtimeId).populate('movie', 'title posterUrl duration');
-    if (!showtime) return res.status(404).json({ message: 'Showtime not found' });
-    const movieDoc = showtime.movie;
-
-    // Step 2 — remaining = total capacity minus already sold (bookings are source of truth)
-    const sold   = await getConfirmedSeatsSoldCount(showtime._id);
-    const remaining = remainingFromTotalAndSold(showtime.totalSeats, sold);
+    const { rows: soldRows } = await client.query(
+      `SELECT COALESCE(sum(cardinality(seats)), 0)::integer AS sold
+       FROM bookings WHERE showtime = $1 AND status = 'confirmed'`,
+      [showtimeId]
+    );
+    const remaining = Math.max(0, showtime.totalSeats - soldRows[0].sold);
     if (remaining < seats.length) {
-      return res.status(400).json({
-        message: `Only ${remaining} seat(s) available`
-      });
+      await client.query('ROLLBACK');
+      return res.status(400).json({ message: `Only ${remaining} seat(s) available` });
     }
 
-    // Step 3 — check seats are not already taken
-    const existingBookings = await Booking.find({
-      showtime: showtimeId,
-      status:   'confirmed'
-    });
-    const takenSeats = existingBookings.flatMap(b => b.seats);
-    const conflict   = seats.filter(s => takenSeats.includes(s));
-    if (conflict.length > 0) {
-      return res.status(400).json({
-        message: `Seats already taken: ${conflict.join(', ')}`
-      });
+    const { rows: existingBookings } = await client.query(
+      `SELECT seats FROM bookings WHERE showtime = $1 AND status = 'confirmed'`,
+      [showtimeId]
+    );
+    const takenSeats = existingBookings.flatMap((booking) => booking.seats || []);
+    const conflicts = seats.filter((seat) => takenSeats.includes(seat));
+    if (conflicts.length) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ message: `Seats already taken: ${conflicts.join(', ')}` });
     }
 
-    // Step 4 — calculate total price (example: $10 per seat)
-    const pricePerSeat = 10;
-    const totalPrice   = seats.length * pricePerSeat;
-
-    // Step 5 — create the booking (snapshot keeps title in archive if movie is later archived)
-    const booking = await Booking.create({
-      user:       req.user.id,
-      showtime:   showtime._id,
-      seats,
-      totalPrice,
-      status:     'confirmed',
-      movieRef:   movieDoc?._id || showtime.movie,
-      movieTitle: movieDoc?.title,
-      moviePosterUrl: movieDoc?.posterUrl || undefined,
-      movieDuration: typeof movieDoc?.duration === 'number' ? movieDoc.duration : undefined,
-    });
-
-    // availableSeats is derived in API responses from totalSeats & bookings (no counter drift)
-
-    res.status(201).json(booking);
+    const { rows } = await client.query(
+      `INSERT INTO bookings (
+        "_id", "user", showtime, seats, "totalPrice", status,
+        "movieRef", "movieTitle", "moviePosterUrl", "movieDuration"
+      ) VALUES (gen_random_uuid()::text, $1, $2, $3, $4, 'confirmed', $5, $6, $7, $8)
+      RETURNING *`,
+      [
+        req.user.id,
+        showtimeId,
+        seats,
+        seats.length * 10,
+        showtime.movie?._id || showtime.movie,
+        showtime.movie?.title,
+        showtime.movie?.posterUrl || null,
+        showtime.movie?.duration || null,
+      ]
+    );
+    await client.query('COMMIT');
+    res.status(201).json(rows[0]);
   } catch (err) {
+    await client.query('ROLLBACK');
     res.status(500).json({ message: err.message });
+  } finally {
+    client.release();
   }
 };
 
-// PUT cancel booking (with seat restoration)
 exports.cancelBooking = async (req, res) => {
   try {
-    // Step 1 — find the booking
-    const booking = await Booking.findById(req.params.id).populate('showtime');
+    const { rows } = await query(`SELECT * FROM bookings WHERE "_id" = $1`, [req.params.id]);
+    const booking = rows[0];
     if (!booking) return res.status(404).json({ message: 'Booking not found' });
-
-    // Step 2 — make sure it belongs to the logged in user
-    if (booking.user.toString() !== req.user.id) {
+    if (String(booking.user) !== String(req.user.id)) {
       return res.status(403).json({ message: 'Not authorized' });
     }
-
-    // Step 3 — check it is not already cancelled
     if (booking.status === 'cancelled') {
       return res.status(400).json({ message: 'Booking already cancelled' });
     }
 
-    const mid = booking.showtime?.movie;
-    const m = mid ? await Movie.findById(mid).select('duration').lean() : null;
-    const endDuration = m?.duration ?? booking.movieDuration;
-    if (booking.showtime && isShowEnded(booking.showtime, endDuration)) {
-      return res.status(400).json({ message: 'This screening has ended; the booking cannot be cancelled' });
+    let showtime = null;
+    if (booking.showtime) {
+      showtime = (await query(`SELECT * FROM showtimes WHERE "_id" = $1`, [booking.showtime])).rows[0];
+    }
+    if (showtime) {
+      const movie = (await query(
+        `SELECT duration FROM movies WHERE "_id" = $1`,
+        [showtime.movie]
+      )).rows[0];
+      const duration = movie?.duration ?? booking.movieDuration;
+      if (isShowEnded(showtime, duration)) {
+        return res.status(400).json({
+          message: 'This screening has ended; the booking cannot be cancelled',
+        });
+      }
     }
 
-    // Step 4 — cancel the booking (display capacity is recomputed from confirmed bookings)
-    booking.status = 'cancelled';
-    await booking.save();
-
-    res.json({ message: 'Booking cancelled successfully', booking });
+    const updated = await query(
+      `UPDATE bookings SET status = 'cancelled', "updatedAt" = now()
+       WHERE "_id" = $1 RETURNING *`,
+      [req.params.id]
+    );
+    res.json({ message: 'Booking cancelled successfully', booking: updated.rows[0] });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
 };
 
-// DELETE booking (admin only)
 exports.deleteBooking = async (req, res) => {
   try {
-    const booking = await Booking.findByIdAndDelete(req.params.id);
-    if (!booking) return res.status(404).json({ message: 'Booking not found' });
+    const { rows } = await query(`DELETE FROM bookings WHERE "_id" = $1 RETURNING "_id"`, [
+      req.params.id,
+    ]);
+    if (!rows[0]) return res.status(404).json({ message: 'Booking not found' });
     res.json({ message: 'Booking deleted successfully' });
   } catch (err) {
     res.status(500).json({ message: err.message });

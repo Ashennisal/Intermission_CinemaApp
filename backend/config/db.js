@@ -1,80 +1,52 @@
-const mongoose = require('mongoose');
+const fs = require('fs');
+const path = require('path');
 const bcrypt = require('bcryptjs');
-const User = require('../models/User');
+const { pool } = require('./database');
 
-/**
- * If there are no admin users, create one from env (or dev-only defaults).
- *
- * Production: set SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD (min 6 chars).
- * Optional: SEED_ADMIN_NAME (default "Admin").
- *
- * Non-production: defaults admin@cinema.local / admin123 if env vars unset.
- */
 async function ensureSeedAdmin() {
-  try {
-    const adminCount = await User.countDocuments({ role: 'admin' });
-    if (adminCount > 0) return;
+  const { rows } = await pool.query(`SELECT 1 FROM users WHERE role = 'admin' LIMIT 1`);
+  if (rows.length) return;
 
-    const isProd = process.env.NODE_ENV === 'production';
-    const email = (
-      process.env.SEED_ADMIN_EMAIL ||
-      (!isProd ? 'admin@cinema.local' : '')
-    )
-      .trim()
-      .toLowerCase();
-    const password =
-      process.env.SEED_ADMIN_PASSWORD || (!isProd ? 'admin123' : '');
-    const name = (process.env.SEED_ADMIN_NAME || 'Admin').trim() || 'Admin';
+  const isProd = process.env.NODE_ENV === 'production';
+  const email = (
+    process.env.SEED_ADMIN_EMAIL || (!isProd ? 'admin@cinema.local' : '')
+  ).trim().toLowerCase();
+  const password = process.env.SEED_ADMIN_PASSWORD || (!isProd ? 'admin123' : '');
+  const name = (process.env.SEED_ADMIN_NAME || 'Admin').trim() || 'Admin';
 
-    if (!email || !password) {
-      console.warn(
-        '[seed] No admin users in the database. Set SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD to create the first admin on startup.'
-      );
-      return;
-    }
+  if (!email || !password) {
+    console.warn(
+      '[seed] No admin users in the database. Set SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD to create the first admin on startup.'
+    );
+    return;
+  }
+  if (password.length < 6) {
+    console.warn('[seed] SEED_ADMIN_PASSWORD must be at least 6 characters. Skipping admin seed.');
+    return;
+  }
 
-    if (password.length < 6) {
-      console.warn('[seed] SEED_ADMIN_PASSWORD must be at least 6 characters. Skipping admin seed.');
-      return;
-    }
-
-    const salt = await bcrypt.genSalt(10);
-    const hashedPassword = await bcrypt.hash(password, salt);
-    try {
-      await User.create({
-        name,
-        email,
-        password: hashedPassword,
-        role: 'admin',
-      });
-    } catch (err) {
-      if (err?.code === 11000) {
-        return;
-      }
-      throw err;
-    }
-
-    if (isProd) {
-      console.log(`[seed] Created first admin user (${email}).`);
-    } else {
-      console.log(
-        `[seed] Created first admin user (${email}). Dev defaults: change password after login or set SEED_ADMIN_* in .env.`
-      );
-    }
-  } catch (err) {
-    console.error('[seed] Failed to ensure admin user:', err.message);
+  const hashedPassword = await bcrypt.hash(password, 10);
+  const result = await pool.query(
+    `INSERT INTO users ("_id", name, email, password, role)
+     VALUES (gen_random_uuid()::text, $1, $2, $3, 'admin')
+     ON CONFLICT DO NOTHING
+     RETURNING "_id"`,
+    [name, email, hashedPassword]
+  );
+  if (result.rowCount && isProd) {
+    console.log(`[seed] Created first admin user (${email}).`);
+  } else if (result.rowCount) {
+    console.log(
+      `[seed] Created first admin user (${email}). Dev defaults: change password after login or set SEED_ADMIN_* in .env.`
+    );
   }
 }
 
-const connectDB = async () => {
-  try {
-    await mongoose.connect(process.env.MONGO_URI);
-    console.log('MongoDB connected');
-    await ensureSeedAdmin();
-  } catch (err) {
-    console.error(err.message);
-    process.exit(1);
-  }
-};
+async function connectDB() {
+  const schema = fs.readFileSync(path.join(__dirname, '..', 'schema.sql'), 'utf8');
+  await pool.query(schema);
+  console.log('PostgreSQL connected and schema is ready');
+  await ensureSeedAdmin();
+}
 
 module.exports = connectDB;
