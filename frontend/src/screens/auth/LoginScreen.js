@@ -1,7 +1,7 @@
 import React, { useState, useContext } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity,
-  StyleSheet, ActivityIndicator, Alert, KeyboardAvoidingView, Platform
+  StyleSheet, ActivityIndicator, Alert, KeyboardAvoidingView, Platform, ScrollView
 } from 'react-native';
 import { AuthContext } from '../../context/AuthContext';
 import BrandLogo from '../../components/BrandLogo';
@@ -25,10 +25,10 @@ export default function LoginScreen({ navigation }) {
       const msg =
         err.response?.data?.message ||
         (err.code === 'ECONNABORTED'
-          ? 'The local API request timed out. Check that the backend is running and frontend/.env points to http://localhost:5000/api.'
+          ? 'The API request timed out. Check that the backend is running and this phone can reach the API URL in frontend/.env.'
           : null) ||
         (err.message === 'Network Error'
-          ? 'Cannot reach the local API. Start the backend and check frontend/.env.'
+          ? 'Cannot reach the API. Start the backend and check that the phone and computer are on the same Wi-Fi.'
           : null) ||
         err.message ||
         'Something went wrong';
@@ -43,7 +43,7 @@ export default function LoginScreen({ navigation }) {
       style={styles.container}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
-      <View style={styles.inner}>
+      <ScrollView contentContainerStyle={styles.inner} keyboardShouldPersistTaps="handled">
         <BrandLogo large centered />
         <Text style={styles.subtitle}>Sign in to your account</Text>
 
@@ -81,7 +81,7 @@ export default function LoginScreen({ navigation }) {
           <Text style={styles.link}>Don't have an account? <Text style={styles.linkBold}>Register</Text></Text>
         </TouchableOpacity>
 
-      </View>
+      </ScrollView>
     </KeyboardAvoidingView>
   );
 }
@@ -92,9 +92,10 @@ const styles = StyleSheet.create({
     backgroundColor: '#0f0f0f',
   },
   inner: {
-    flex: 1,
+    flexGrow: 1,
     justifyContent: 'center',
     paddingHorizontal: 28,
+    paddingVertical: 32,
   },
   title: {
     fontSize: 32,

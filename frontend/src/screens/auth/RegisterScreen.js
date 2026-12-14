@@ -38,10 +38,10 @@ export default function RegisterScreen({ navigation }) {
       const msg =
         err.response?.data?.message ||
         (err.code === 'ECONNABORTED'
-          ? 'The local API request timed out. Check that the backend is running and frontend/.env points to http://localhost:5000/api.'
+          ? 'The API request timed out. Check that the backend is running and this phone can reach the API URL in frontend/.env.'
           : null) ||
         (err.message === 'Network Error'
-          ? 'Cannot reach the local API. Start the backend and check frontend/.env.'
+          ? 'Cannot reach the API. Start the backend and check that the phone and computer are on the same Wi-Fi.'
           : null) ||
         err.message ||
         'Something went wrong';

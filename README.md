@@ -6,7 +6,7 @@ For now, run the frontend and API locally. Supabase is used only for the Postgre
 
 ## Technology
 
-- **Frontend:** React Native 0.81, Expo 54, React Navigation; supports web and native Expo targets.
+- **Frontend:** React Native 0.88, Expo 58, React Navigation; supports web and native Expo targets.
 - **Backend:** Node.js, Express 5, CommonJS REST API, with interactive Swagger UI documentation.
 - **Database:** Supabase-hosted PostgreSQL, accessed by the backend with the `pg` driver and SQL. The project does not use Prisma, EF Core, SQLAlchemy, Supabase Auth, or the Supabase JavaScript client.
 - **Authentication:** The API hashes passwords with bcrypt and issues JWTs. The backend, not the frontend, connects to PostgreSQL.
@@ -154,7 +154,17 @@ npm install
 npm run web
 ```
 
-Expo prints the local web URL (usually `http://localhost:8081`). To run on a physical phone, configure the frontend API URL with the computer's LAN IP instead of `localhost`, and ensure the phone and computer are on the same network.
+Expo prints the local web URL (usually `http://localhost:8081`).
+
+### Test on a phone
+
+1. Start the backend on your computer and find its Wi-Fi IPv4 address with `ipconfig`.
+2. In the ignored `frontend/.env`, set `EXPO_PUBLIC_API_URL=http://<computer-ip>:5000/api`. Restart Expo after changing this file. `localhost` on a phone points to the phone, not the computer.
+3. Connect the phone and computer to the same Wi-Fi. In the phone's browser, open `http://<computer-ip>:5000/` and confirm it says `Cinema API running`.
+4. From `frontend`, run `npx expo start --lan`. On Android, scan the QR code using Expo Go. On iPhone, install the current Expo Go from the App Store and scan the QR code with the Camera app. Sign in to the same Expo account in the CLI and Expo Go if prompted, and allow Expo Go's Local Network permission.
+5. In the app, sign in or register, browse a film, open its showtimes, select a seat, and check the booking in **Bookings**.
+
+The app has native Android and iOS targets, but this local setup still requires the computer to run the API. To use an installed app away from the development network, host the backend and set `EXPO_PUBLIC_API_URL` to its reachable HTTPS address before building the app.
 
 ## Existing MongoDB data
 
