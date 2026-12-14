@@ -1,40 +1,29 @@
-/**
- * Drops the entire MongoDB database named in MONGO_URI (all collections, all data).
- *
- *   cd backend
- *   node scripts/wipeDatabase.js --yes
- *
- * For production, set MONGO_URI in the environment or rely on .env (same as the app).
- * This cannot be undone.
- */
-
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
-const mongoose = require('mongoose');
+const { Pool } = require('pg');
 
 async function main() {
   if (!process.argv.includes('--yes')) {
-    console.error(
-      'Refusing to run without --yes.\nUsage: node scripts/wipeDatabase.js --yes\n'
+    throw new Error('Refusing to wipe without --yes. Usage: npm run db:wipe -- --yes');
+  }
+  if (!process.env.DATABASE_URL) {
+    throw new Error('Missing DATABASE_URL in backend/.env');
+  }
+  const pool = new Pool({
+    connectionString: process.env.DATABASE_URL,
+    ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false },
+  });
+  try {
+    await pool.query(
+      'TRUNCATE TABLE feedbacks, bookings, showtimes, suggestions, movies, users RESTART IDENTITY CASCADE'
     );
-    process.exit(1);
+    console.log('PostgreSQL application tables are empty.');
+  } finally {
+    await pool.end();
   }
-
-  if (!process.env.MONGO_URI) {
-    console.error('Missing MONGO_URI in .env or environment.');
-    process.exit(1);
-  }
-
-  await mongoose.connect(process.env.MONGO_URI);
-  const dbName = mongoose.connection.db.databaseName;
-  console.log(`Dropping database: ${dbName}`);
-  await mongoose.connection.dropDatabase();
-  console.log('Done. Database is empty; restart the API and register fresh users.');
-  await mongoose.disconnect();
-  process.exit(0);
 }
 
 main().catch((err) => {
-  console.error(err);
-  process.exit(1);
+  console.error(err.message);
+  process.exitCode = 1;
 });

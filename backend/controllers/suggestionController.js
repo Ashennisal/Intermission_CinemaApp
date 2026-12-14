@@ -1,225 +1,202 @@
-const Suggestion = require('../models/Suggestion');
+const { query } = require('../config/database');
 
-function escapeRegex(s) {
-  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+async function populateUsers(suggestions, includeEmail = true) {
+  const ids = [...new Set(suggestions.map((suggestion) => suggestion.user).filter(Boolean))];
+  if (!ids.length) return suggestions;
+  const fields = includeEmail ? '"_id", name, email' : '"_id", name';
+  const { rows } = await query(
+    `SELECT ${fields} FROM users WHERE "_id" = ANY($1::text[])`,
+    [ids]
+  );
+  const users = new Map(rows.map((user) => [user._id, user]));
+  return suggestions.map((suggestion) => ({
+    ...suggestion,
+    user: users.get(suggestion.user) || suggestion.user,
+  }));
 }
 
-// GET all suggestions
 exports.getSuggestions = async (req, res) => {
   try {
-    const suggestions = await Suggestion.find()
-      .populate('user', 'name email')
-      .sort({ votes: -1 }); // highest voted first
-    res.json(suggestions);
+    const { rows } = await query(`SELECT * FROM suggestions ORDER BY votes DESC`);
+    res.json(await populateUsers(rows));
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
 };
 
-// GET all suggestions (admin review)
 exports.getSuggestionsAdmin = async (req, res) => {
   try {
-    const suggestions = await Suggestion.find()
-      .populate('user', 'name email')
-      .sort({ votes: -1, createdAt: -1 });
-    res.json(suggestions);
+    const { rows } = await query(
+      `SELECT * FROM suggestions ORDER BY votes DESC, "createdAt" DESC`
+    );
+    res.json(await populateUsers(rows));
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
 };
 
-// GET single suggestion
 exports.getSuggestion = async (req, res) => {
   try {
-    const suggestion = await Suggestion.findById(req.params.id)
-      .populate('user', 'name email');
-    if (!suggestion) return res.status(404).json({ message: 'Suggestion not found' });
-    res.json(suggestion);
+    const { rows } = await query(`SELECT * FROM suggestions WHERE "_id" = $1`, [req.params.id]);
+    if (!rows[0]) return res.status(404).json({ message: 'Suggestion not found' });
+    res.json((await populateUsers(rows))[0]);
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
 };
 
-// GET logged in user's suggestions
 exports.getMySuggestions = async (req, res) => {
   try {
-    const suggestions = await Suggestion.find({ user: req.user.id })
-      .sort({ createdAt: -1 });
-    res.json(suggestions);
+    const { rows } = await query(
+      `SELECT * FROM suggestions WHERE "user" = $1 ORDER BY "createdAt" DESC`,
+      [req.user.id]
+    );
+    res.json(rows);
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
 };
 
-// GET suggestions by status
 exports.getSuggestionsByStatus = async (req, res) => {
   try {
-    const suggestions = await Suggestion.find({ status: req.params.status })
-      .populate('user', 'name')
-      .sort({ votes: -1, createdAt: -1 });
-    res.json(suggestions);
+    const { rows } = await query(
+      `SELECT * FROM suggestions WHERE status = $1 ORDER BY votes DESC, "createdAt" DESC`,
+      [req.params.status]
+    );
+    res.json(await populateUsers(rows, false));
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
 };
 
-// POST create suggestion
 exports.createSuggestion = async (req, res) => {
   try {
     const { movieTitle, description } = req.body;
-
-    // Check if same title already suggested
-    const existing = await Suggestion.findOne({
-      movieTitle: { $regex: new RegExp(`^${movieTitle}$`, 'i') }
-    });
-    if (existing) {
+    const existing = await query(
+      `SELECT 1 FROM suggestions WHERE lower("movieTitle") = lower($1) LIMIT 1`,
+      [movieTitle]
+    );
+    if (existing.rowCount) {
       return res.status(400).json({
-        message: 'This movie has already been suggested. Vote for it instead!'
+        message: 'This movie has already been suggested. Vote for it instead!',
       });
     }
 
-    const suggestion = await Suggestion.create({
-      user: req.user.id,
-      movieTitle,
-      description,
-      votes: 0
-    });
-
-    res.status(201).json(suggestion);
+    const { rows } = await query(
+      `INSERT INTO suggestions ("_id", "user", "movieTitle", description)
+       VALUES (gen_random_uuid()::text, $1, $2, $3) RETURNING *`,
+      [req.user.id, movieTitle, description]
+    );
+    res.status(201).json(rows[0]);
   } catch (err) {
     res.status(400).json({ message: err.message });
   }
 };
 
-// PUT vote on suggestion
 exports.voteSuggestion = async (req, res) => {
   try {
-    const voterId = req.user?.id != null ? String(req.user.id) : String(req.user?._id ?? '');
-    if (!voterId) {
-      return res.status(401).json({ message: 'Not authenticated' });
-    }
+    const voterId = String(req.user?.id || '');
+    if (!voterId) return res.status(401).json({ message: 'Not authenticated' });
 
-    const suggestion = await Suggestion.findById(req.params.id);
-    if (!suggestion) return res.status(404).json({ message: 'Suggestion not found' });
-
-    const st = suggestion.status || 'pending';
-    if (st === 'rejected') {
+    const { rows: currentRows } = await query(
+      `SELECT "_id", "user", status, "votedBy" FROM suggestions WHERE "_id" = $1`,
+      [req.params.id]
+    );
+    const current = currentRows[0];
+    if (!current) return res.status(404).json({ message: 'Suggestion not found' });
+    if (current.status === 'rejected') {
       return res.status(400).json({ message: 'This request was rejected and no longer accepts votes.' });
     }
-
-    // Prevent user from voting on their own suggestion
-    if (String(suggestion.user) === voterId) {
+    if (String(current.user) === voterId) {
       return res.status(400).json({ message: 'You cannot vote on your own suggestion' });
     }
-
-    const votedIds = (suggestion.votedBy || []).map(v => String(v));
-    if (votedIds.includes(voterId)) {
+    if ((current.votedBy || []).includes(voterId)) {
       return res.status(400).json({ message: 'You have already voted for this suggestion' });
     }
 
-    const updated = await Suggestion.findByIdAndUpdate(
-      req.params.id,
-      {
-        $inc:  { votes: 1 },
-        $push: { votedBy: voterId }
-      },
-      { new: true }
+    const { rows } = await query(
+      `UPDATE suggestions SET votes = votes + 1,
+       "votedBy" = array_append("votedBy", $1), "updatedAt" = now()
+       WHERE "_id" = $2 AND status <> 'rejected' AND NOT ($1 = ANY("votedBy"))
+       RETURNING *`,
+      [voterId, req.params.id]
     );
-
-    res.json(updated);
+    if (!rows[0]) {
+      return res.status(400).json({ message: 'You have already voted for this suggestion' });
+    }
+    res.json(rows[0]);
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
 };
 
-// PUT update suggestion (owner only, pending only — not after approval)
 exports.updateSuggestion = async (req, res) => {
   try {
-    const suggestion = await Suggestion.findById(req.params.id);
-    if (!suggestion) return res.status(404).json({ message: 'Suggestion not found' });
-
-    const ownerId = String(suggestion.user?._id ?? suggestion.user);
-    if (ownerId !== String(req.user.id)) {
+    const current = (await query(`SELECT * FROM suggestions WHERE "_id" = $1`, [req.params.id])).rows[0];
+    if (!current) return res.status(404).json({ message: 'Suggestion not found' });
+    if (String(current.user) !== String(req.user.id)) {
       return res.status(403).json({ message: 'Not authorized' });
     }
-
-    const st = suggestion.status || 'pending';
-    if (st !== 'pending') {
-      const msg =
-        st === 'approved'
-          ? 'Approved requests cannot be edited.'
-          : 'This request can no longer be edited.';
-      return res.status(400).json({ message: msg });
+    if (current.status !== 'pending') {
+      const message = current.status === 'approved'
+        ? 'Approved requests cannot be edited.'
+        : 'This request can no longer be edited.';
+      return res.status(400).json({ message });
     }
 
     const movieTitle = String(req.body.movieTitle ?? '').trim();
     if (movieTitle.length < 2) {
       return res.status(400).json({ message: 'Movie title must be at least 2 characters.' });
     }
-
-    const dup = await Suggestion.findOne({
-      _id: { $ne: suggestion._id },
-      movieTitle: { $regex: new RegExp(`^${escapeRegex(movieTitle)}$`, 'i') },
-    });
-    if (dup) {
+    const duplicate = await query(
+      `SELECT 1 FROM suggestions
+       WHERE "_id" <> $1 AND lower("movieTitle") = lower($2) LIMIT 1`,
+      [req.params.id, movieTitle]
+    );
+    if (duplicate.rowCount) {
       return res.status(400).json({
         message: 'This movie has already been suggested. Vote for it instead!',
       });
     }
 
-    const descTrim = String(req.body.description ?? '').trim();
-    const patch = { movieTitle };
-    if (descTrim === '') {
-      patch.$unset = { description: '' };
-    } else {
-      patch.description = descTrim;
-    }
-
-    const updated = await Suggestion.findByIdAndUpdate(req.params.id, patch, {
-      new: true,
-      runValidators: true,
-    });
-
-    res.json(updated);
+    const description = String(req.body.description ?? '').trim() || null;
+    const { rows } = await query(
+      `UPDATE suggestions SET "movieTitle" = $1, description = $2, "updatedAt" = now()
+       WHERE "_id" = $3 RETURNING *`,
+      [movieTitle, description, req.params.id]
+    );
+    res.json(rows[0]);
   } catch (err) {
     res.status(400).json({ message: err.message });
   }
 };
 
-// PUT approve or reject suggestion (admin only)
 exports.updateSuggestionStatus = async (req, res) => {
   try {
     const { status } = req.body;
-
     if (!['approved', 'rejected', 'pending'].includes(status)) {
       return res.status(400).json({ message: 'Invalid status value' });
     }
-
-    const suggestion = await Suggestion.findByIdAndUpdate(
-      req.params.id,
-      { status },
-      { new: true }
+    const { rows } = await query(
+      `UPDATE suggestions SET status = $1, "updatedAt" = now()
+       WHERE "_id" = $2 RETURNING *`,
+      [status, req.params.id]
     );
-    if (!suggestion) return res.status(404).json({ message: 'Suggestion not found' });
-
-    res.json(suggestion);
+    if (!rows[0]) return res.status(404).json({ message: 'Suggestion not found' });
+    res.json(rows[0]);
   } catch (err) {
     res.status(400).json({ message: err.message });
   }
 };
 
-// DELETE suggestion
 exports.deleteSuggestion = async (req, res) => {
   try {
-    const suggestion = await Suggestion.findById(req.params.id);
-    if (!suggestion) return res.status(404).json({ message: 'Suggestion not found' });
-
-    // Allow owner or admin to delete
-    if (suggestion.user.toString() !== req.user.id && req.user.role !== 'admin') {
+    const { rows } = await query(`SELECT "user" FROM suggestions WHERE "_id" = $1`, [req.params.id]);
+    if (!rows[0]) return res.status(404).json({ message: 'Suggestion not found' });
+    if (String(rows[0].user) !== String(req.user.id) && req.user.role !== 'admin') {
       return res.status(403).json({ message: 'Not authorized' });
     }
-
-    await Suggestion.findByIdAndDelete(req.params.id);
+    await query(`DELETE FROM suggestions WHERE "_id" = $1`, [req.params.id]);
     res.json({ message: 'Suggestion deleted successfully' });
   } catch (err) {
     res.status(500).json({ message: err.message });

@@ -4,6 +4,7 @@ import {
   StyleSheet, ActivityIndicator, Alert, KeyboardAvoidingView, Platform
 } from 'react-native';
 import { AuthContext } from '../../context/AuthContext';
+import BrandLogo from '../../components/BrandLogo';
 
 export default function LoginScreen({ navigation }) {
   const { login } = useContext(AuthContext);
@@ -24,10 +25,10 @@ export default function LoginScreen({ navigation }) {
       const msg =
         err.response?.data?.message ||
         (err.code === 'ECONNABORTED'
-          ? 'Request timed out. Set EXPO_PUBLIC_API_URL in Netlify to your full Railway URL (https://…/api) and redeploy.'
+          ? 'The local API request timed out. Check that the backend is running and frontend/.env points to http://localhost:5000/api.'
           : null) ||
         (err.message === 'Network Error'
-          ? 'Cannot reach the API. Use https://your-app.up.railway.app/api in Netlify env and redeploy.'
+          ? 'Cannot reach the local API. Start the backend and check frontend/.env.'
           : null) ||
         err.message ||
         'Something went wrong';
@@ -43,7 +44,7 @@ export default function LoginScreen({ navigation }) {
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
       <View style={styles.inner}>
-        <Text style={styles.title}>Intermission</Text>
+        <BrandLogo large centered />
         <Text style={styles.subtitle}>Sign in to your account</Text>
 
         <TextInput

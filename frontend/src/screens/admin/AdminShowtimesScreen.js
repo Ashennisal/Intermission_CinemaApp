@@ -76,7 +76,11 @@ export default function AdminShowtimesScreen({ navigation }) {
   const loadMovies = async () => {
     try {
       const res = await api.get('/movies');
-      setMovies(res.data);
+      setMovies(
+        Array.isArray(res.data)
+          ? res.data.filter(movie => movie.mediaType !== 'series')
+          : []
+      );
     } catch (err) {
       Alert.alert('Error', err.response?.data?.message || 'Could not load movies');
     } finally {

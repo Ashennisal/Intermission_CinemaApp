@@ -10,6 +10,7 @@ import LoginScreen      from '../screens/auth/LoginScreen';
 import RegisterScreen   from '../screens/auth/RegisterScreen';
 import MovieListScreen  from '../screens/movies/MovieListScreen';
 import MovieDetailScreen from '../screens/movies/MovieDetailScreen';
+import WatchMovieScreen from '../screens/movies/WatchMovieScreen';
 import BrowseMoviesScreen from '../screens/movies/BrowseMoviesScreen';
 import CreateMovieScreen from '../screens/movies/CreateMovieScreen';
 import ShowtimeScreen   from '../screens/showtimes/ShowtimeScreen';
@@ -81,6 +82,7 @@ const AppNavigator = () => {
               component={user.role === 'admin' ? AdminTabs : MainTabs}
             />
             <Stack.Screen name="MovieDetail" component={MovieDetailScreen} />
+            <Stack.Screen name="WatchMovie" component={WatchMovieScreen} />
             <Stack.Screen name="BrowseMovies" component={BrowseMoviesScreen} />
             <Stack.Screen name="CreateMovie"     component={CreateMovieScreen} />
             <Stack.Screen name="Showtimes"       component={ShowtimeScreen} />

@@ -8,13 +8,15 @@ const {
   updateMovie,
   deleteMovie,
   getTrendingMovies,
-  getMoviesByStatus
+  getMoviesByStatus,
+  getPlayback,
 } = require('../controllers/movieController');
 
 // Public routes (anyone can view)
 router.get('/',                    getMovies);
 router.get('/trending',            getTrendingMovies);
 router.get('/status/:status',      getMoviesByStatus);
+router.get('/:id/playback',        protect, getPlayback);
 router.get('/:id',                 getMovie);
 
 // Protected routes (admin only)
