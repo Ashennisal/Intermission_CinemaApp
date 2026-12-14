@@ -19,6 +19,7 @@ import { Ionicons } from '@expo/vector-icons';
 import api from '../../api/axios';
 import { AuthContext } from '../../context/AuthContext';
 import { buildWatchedMovieRowsFromBookings } from '../../utils/watchedFromBookings';
+import { mediaUrl } from '../../utils/mediaUrl';
 
 const BG = '#0f0f0f';
 const CARD = '#1c1c1c';
@@ -383,7 +384,7 @@ export default function FeedbackScreen({ navigation }) {
             <View key={f._id} style={styles.reviewCard}>
               <View style={styles.reviewTop}>
                 {f.movie?.posterUrl ? (
-                  <Image source={{ uri: f.movie.posterUrl }} style={styles.thumb} />
+                  <Image source={{ uri: mediaUrl(f.movie.posterUrl) }} style={styles.thumb} />
                 ) : (
                   <View style={[styles.thumb, styles.thumbPh]}>
                     <Text style={styles.thumbEm}>🎬</Text>

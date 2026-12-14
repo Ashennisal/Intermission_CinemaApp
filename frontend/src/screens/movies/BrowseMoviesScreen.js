@@ -12,6 +12,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../../api/axios';
+import { mediaUrl } from '../../utils/mediaUrl';
 
 const BG = '#0b0b10';
 const CARD = '#191920';
@@ -119,7 +120,7 @@ export default function BrowseMoviesScreen({ navigation, route }) {
       activeOpacity={0.85}
       onPress={() => navigation.navigate('MovieDetail', { movieId: item._id })}
     >
-      {item.posterUrl ? <Image source={{ uri: item.posterUrl }} style={styles.poster} resizeMode="cover" /> : <View style={styles.posterFallback}><Ionicons name="film-outline" size={32} color="#9c9ca8" /></View>}
+      {item.posterUrl ? <Image source={{ uri: mediaUrl(item.posterUrl) }} style={styles.poster} resizeMode="cover" /> : <View style={styles.posterFallback}><Ionicons name="film-outline" size={32} color="#9c9ca8" /></View>}
       <View style={styles.statusBadge}><Text style={styles.statusBadgeText}>{item.mediaType === 'series' ? 'SERIES' : item.status === 'Now Showing' ? 'NOW SHOWING' : 'COMING SOON'}</Text></View>
       <View style={styles.rowText}>
         <Text style={styles.rowTitle} numberOfLines={2}>

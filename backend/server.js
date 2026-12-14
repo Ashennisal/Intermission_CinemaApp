@@ -1,5 +1,6 @@
 const express = require('express');
 const cors    = require('cors');
+const path    = require('path');
 const swaggerUi = require('swagger-ui-express');
 require('dotenv').config();
 
@@ -40,6 +41,7 @@ app.use(
   })
 );
 app.use(express.json());
+app.use('/assets', express.static(path.join(__dirname, 'assets')));
 
 app.get('/api-docs.json', (req, res) => res.json(openApiSpec));
 app.use(

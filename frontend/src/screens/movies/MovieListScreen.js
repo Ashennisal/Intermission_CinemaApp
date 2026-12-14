@@ -22,6 +22,7 @@ import api from '../../api/axios';
 import { AuthContext } from '../../context/AuthContext';
 import BrandLogo from '../../components/BrandLogo';
 import FeaturedSlideshow from '../../components/FeaturedSlideshow';
+import { mediaUrl } from '../../utils/mediaUrl';
 
 /** Genre chips — `id` is matched as a substring of `movie.genre` (case-insensitive). */
 const categories = [
@@ -56,7 +57,7 @@ function PosterArt({ movie, style }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [movie.posterUrl]);
   if (movie.posterUrl && !failed) {
-    return <Image source={{ uri: movie.posterUrl }} style={style} resizeMode="cover" onError={() => setFailed(true)} accessibilityLabel={`${movie.title} cover`} />;
+    return <Image source={{ uri: mediaUrl(movie.posterUrl) }} style={style} resizeMode="cover" onError={() => setFailed(true)} accessibilityLabel={`${movie.title} cover`} />;
   }
   return (
     <View style={[style, styles.posterFallback]}>
@@ -240,7 +241,7 @@ export default function MovieListScreen({ navigation }) {
       onPress={() => navigation.navigate('MovieDetail', { movieId: item._id })}
     >
       {item.posterUrl ? (
-        <Image source={{ uri: item.posterUrl }} style={styles.popularPoster} />
+        <Image source={{ uri: mediaUrl(item.posterUrl) }} style={styles.popularPoster} />
       ) : (
         <View style={styles.popularPosterFallback}>
           <Text style={styles.posterFallbackEmoji}>🎬</Text>
@@ -299,7 +300,7 @@ export default function MovieListScreen({ navigation }) {
         onPress={() => navigation.navigate('MovieDetail', { movieId: item._id })}
       >
         {item.posterUrl ? (
-          <Image source={{ uri: item.posterUrl }} style={styles.popularPoster} />
+          <Image source={{ uri: mediaUrl(item.posterUrl) }} style={styles.popularPoster} />
         ) : (
           <View style={styles.popularPosterFallback}>
             <Text style={styles.posterFallbackEmoji}>🎬</Text>

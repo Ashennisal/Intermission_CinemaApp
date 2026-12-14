@@ -7,6 +7,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import api from '../../api/axios';
 import { AuthContext } from '../../context/AuthContext';
+import { mediaUrl } from '../../utils/mediaUrl';
 
 export default function MovieDetailScreen({ route, navigation }) {
   const { user } = useContext(AuthContext);
@@ -177,7 +178,7 @@ export default function MovieDetailScreen({ route, navigation }) {
 
       <View style={styles.heroRow}>
         {movie.posterUrl ? (
-          <Image source={{ uri: movie.posterUrl }} style={styles.posterThumb} />
+          <Image source={{ uri: mediaUrl(movie.posterUrl) }} style={styles.posterThumb} />
         ) : (
           <View style={styles.posterThumbPlaceholder}>
             <Text style={styles.posterEmoji}>🎬</Text>

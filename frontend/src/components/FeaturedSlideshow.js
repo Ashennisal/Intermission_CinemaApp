@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ImageBackground, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { mediaUrl } from '../utils/mediaUrl';
 
 const featuredBackdrops = {
   'Dune: Part Two': 'https://image.tmdb.org/t/p/w1280/o869RihWTdTyBcEZBjz0izvEsVf.jpg',
@@ -66,7 +67,7 @@ export default function FeaturedSlideshow({ movies, navigation }) {
 
   return (
     <View style={styles.frame}>
-      {imageUrl ? <ImageBackground source={{ uri: imageUrl }} style={styles.background} imageStyle={styles.image} resizeMode="cover" onError={() => setImageFailures(count => count + 1)}>{content}</ImageBackground> : content}
+      {imageUrl ? <ImageBackground source={{ uri: mediaUrl(imageUrl) }} style={styles.background} imageStyle={styles.image} resizeMode="cover" onError={() => setImageFailures(count => count + 1)}>{content}</ImageBackground> : content}
     </View>
   );
 }

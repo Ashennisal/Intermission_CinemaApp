@@ -17,6 +17,7 @@ import api from '../../api/axios';
 import { AuthContext } from '../../context/AuthContext';
 import { isShowEnded } from '../../utils/showtimeTiming';
 import { buildWatchedMovieRowsFromBookings } from '../../utils/watchedFromBookings';
+import { mediaUrl } from '../../utils/mediaUrl';
 
 const TABS = [
   { id: 'upcoming', label: 'Upcoming' },
@@ -192,7 +193,7 @@ export default function MyBookingsScreen({ navigation }) {
           renderItem={({ item }) => (
             <View style={styles.watchedCard}>
               {item.movie.posterUrl ? (
-                <Image source={{ uri: item.movie.posterUrl }} style={styles.watchedPoster} />
+                <Image source={{ uri: mediaUrl(item.movie.posterUrl) }} style={styles.watchedPoster} />
               ) : (
                 <View style={[styles.watchedPoster, styles.watchedPosterPh]}>
                   <Text style={styles.watchedEmoji}>🎬</Text>
