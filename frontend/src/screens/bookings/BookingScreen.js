@@ -29,23 +29,33 @@ const SLOT_FRACTION = 0.9;
  *   - `null`: empty place (aisle) — same width as a seat so columns line up.
  * Shorter rows are right-padded with `null` to match the widest row.
  */
-const ROW_SLOTS = [1, 2, 3, null, 5, 6, 7, null, 9, 10, 11];
-const HALL_LAYOUT = ['A', 'B', 'C', 'D', 'E', 'F'].map(row => ({
-  row,
-  slots: [...ROW_SLOTS],
-}));
+const ROW_SLOTS = [1, 2, 3, null, 5, 6, 7, null, 9, 10, 11, 12];
+const SEATS_PER_ROW = ROW_SLOTS.filter(slot => slot !== null).length;
+const MAX_SLOTS = ROW_SLOTS.length;
 
-function normalizeHallLayout(layout) {
-  const max = Math.max(0, ...layout.map(r => r.slots.length));
-  return layout.map(r => {
-    const slots = r.slots.slice();
-    while (slots.length < max) slots.push(null);
-    return { row: r.row, slots };
-  });
+function rowLabel(index) {
+  let label = '';
+  for (let n = index + 1; n > 0; n = Math.floor((n - 1) / 26)) {
+    label = String.fromCharCode(65 + ((n - 1) % 26)) + label;
+  }
+  return label;
 }
 
-const HALL = normalizeHallLayout(HALL_LAYOUT);
-const MAX_SLOTS = HALL[0]?.slots.length ?? 0;
+function hallForCapacity(capacity) {
+  const count = Math.max(0, Math.floor(Number(capacity) || 0));
+  return Array.from({ length: Math.ceil(count / SEATS_PER_ROW) }, (_, index) => {
+    const remaining = count - index * SEATS_PER_ROW;
+    let seatIndex = 0;
+    return {
+      row: rowLabel(index),
+      slots: ROW_SLOTS.map(slot => {
+        if (slot === null) return null;
+        seatIndex += 1;
+        return seatIndex <= remaining ? slot : null;
+      }),
+    };
+  });
+}
 
 const PRICE   = 10;
 
@@ -112,6 +122,7 @@ export default function BookingScreen({ route, navigation }) {
   const { showtimeId, movieTitle, showtime, takenSeats = [] } = params;
   const insets = useSafeAreaInsets();
   const { width: winW } = useWindowDimensions();
+  const hall = useMemo(() => hallForCapacity(showtime?.totalSeats), [showtime?.totalSeats]);
 
   useLayoutEffect(() => {
     if (isAdmin && !adminBounce.current) {
@@ -250,7 +261,7 @@ export default function BookingScreen({ route, navigation }) {
         </View>
 
         <View style={styles.hall}>
-          {HALL.map(({ row, slots }) => (
+          {hall.map(({ row, slots }) => (
             <View key={row} style={styles.hallRow}>
               <View style={styles.seatRow}>
                 {slots.map((col, i) => {
